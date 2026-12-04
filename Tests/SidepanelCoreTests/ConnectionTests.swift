@@ -6,6 +6,22 @@ import XCTest
 @testable import SidepanelCore
 
 final class ConnectionTests: XCTestCase {
+    func testSetupCodeBindsToHostCertificateAndKeepsPINLeadingZeroes() throws {
+        let code = try XCTUnwrap(SetupCode(" ABCD-0123-4567-89EF 009876\n"))
+        XCTAssertEqual(code.fingerprintPrefix, "abcd0123456789ef")
+        XCTAssertEqual(code.pin, "009876")
+        XCTAssertNil(SetupCode("ABCD-0123-4567-89EF-ABCDE0"))
+        XCTAssertNil(SetupCode("009876"))
+    }
+
+    func testDiscoveredHostsRequireALocalAddressAndFullFingerprint() throws {
+        let fingerprint = String(repeating: "1", count: 64)
+        let host = try XCTUnwrap(DiscoveredHost(address: "192.168.240.1", fingerprint: fingerprint, name: "Host"))
+        XCTAssertEqual(host.nativeURL.absoluteString, "https://192.168.240.1:48081/")
+        XCTAssertNil(DiscoveredHost(address: "8.8.8.8", fingerprint: fingerprint, name: "Host"))
+        XCTAssertNil(DiscoveredHost(address: host.address, fingerprint: "1234", name: "Host"))
+    }
+
     func testAcceptsTheHostsSessionLink() throws {
         let url = "http://192.168.240.1:48080/#" + String(repeating: "a", count: 64)
         let link = try ConnectionLink(" \(url)\n")

@@ -44,17 +44,22 @@ struct SidepanelOffer: Decodable {
     let sdp: String
 }
 
-struct SidepanelSignaling {
-    let link: ConnectionLink
+final class SidepanelSignaling {
+    private let baseURL: URL
+    private let token: String
     private let session: URLSession
 
-    init(link: ConnectionLink, session: URLSession? = nil) {
-        self.link = link
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 8
-        configuration.timeoutIntervalForResource = 8
-        self.session = session ?? URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+    convenience init(link: ConnectionLink, session: URLSession? = nil) {
+        self.init(baseURL: link.endpoint(""), token: link.token, session: session ?? NoRedirects().session())
     }
+
+    init(baseURL: URL, token: String, session: URLSession) {
+        self.baseURL = baseURL
+        self.token = token
+        self.session = session
+    }
+
+    deinit { session.finishTasksAndInvalidate() }
 
     func offer() async throws -> SidepanelOffer {
         let data = try await post("offer")
@@ -75,9 +80,9 @@ struct SidepanelSignaling {
     }
 
     private func post(_ path: String, body: Data? = nil) async throws -> Data {
-        var request = URLRequest(url: link.endpoint(path))
+        var request = URLRequest(url: baseURL.appendingPathComponent(path))
         request.httpMethod = "POST"
-        request.setValue("Bearer \(link.token)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
 
@@ -101,7 +106,14 @@ struct SidepanelSignaling {
     }
 }
 
-private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func session(timeout: TimeInterval = 8) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
+        return URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+    }
+
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void

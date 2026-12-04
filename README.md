@@ -5,10 +5,10 @@ A native SwiftUI viewer for the Sidepanel Omarchy host. It uses the host’s exi
 ## Connect
 
 1. Start a display in Sidepanel on Omarchy. Select **USB Ethernet** for the wired iPad or your LAN interface for Wi-Fi. Enable **Allow iPad touch** on the host if you want to control the display.
-2. In the iPad app, scan the host QR code or paste the complete link from **Copy link**. The app saves the successful session link in the iPad Keychain for reconnecting while that display is active. After **Stop display** or a host restart, use the new link.
+2. Open the iPad app, allow Local Network access, and tap **Pair** beside the discovered host. Enter the setup code from the Omarchy app or quick tray. The iPad saves the host identity and pairing credential in its Keychain. On later sessions, opening the app connects automatically when the host display is active.
 3. Turn the iPad sideways for a full 4:3 view. Tap to click, drag with one finger, and scroll with two fingers. Use the on-screen disconnect button to return to the host picker.
 
-This version uses the host’s current session authorization. A remembered device that can connect after a host restart requires a host pairing feature. Signaling uses local HTTP as in the Safari viewer. Use the private USB link or a trusted LAN.
+The host publishes active sessions with Bonjour. The app also checks the default USB address and the last known address of the paired computer. Use **Use a link or QR code** with older hosts. Those links work for one session at a time.
 
 ## Build
 

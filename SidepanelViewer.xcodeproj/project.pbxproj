@@ -16,9 +16,11 @@
 		63F8650C18043C9CA7D6627C /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = 8AC2B4F600AA05291C349855 /* WebRTC */; };
 		71D482D86DDEC10538D9FEEA /* SidepanelApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20047DA7EF5161E40CF82B7E /* SidepanelApp.swift */; };
 		793DE2919C72CEA8B8407C1F /* TouchGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = C94444555F1E9CC350A69AFA /* TouchGesture.swift */; };
+		7A6727B3B63EF199C399F130 /* HostDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE63D83424B42AD238D41378 /* HostDiscovery.swift */; };
 		9431D6B1C71D480F43EBE08E /* ViewerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E478F3589ABF87DF992AD2C /* ViewerModel.swift */; };
 		9A0DCFE6BF90F2D7D1BD2950 /* SavedLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B828D061998F8114DB30E6F /* SavedLink.swift */; };
 		DEFFEC7C0727F13A5EBC8EEB /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5CFDAABB1194EC1780268A0D /* Assets.xcassets */; };
+		E3C4EC0736562EE6461D5806 /* HostPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AFCF2EFF25F3FFE98BF4590 /* HostPairing.swift */; };
 		EB0BF0EEECAA526030F43022 /* ConnectionLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B6BD6E58F5FACF4D20ABF51 /* ConnectionLink.swift */; };
 /* End PBXBuildFile section */
 
@@ -30,6 +32,7 @@
 		5B2CFFF5F97E01DF04F6E73E /* SidepanelSignaling.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SidepanelSignaling.swift; sourceTree = "<group>"; };
 		5CFDAABB1194EC1780268A0D /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		62D8533AE883B70F744477F6 /* LinkScanner.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LinkScanner.swift; sourceTree = "<group>"; };
+		6AFCF2EFF25F3FFE98BF4590 /* HostPairing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HostPairing.swift; sourceTree = "<group>"; };
 		71E7A04ACE6A156CC5357F70 /* PeerSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PeerSession.swift; sourceTree = "<group>"; };
 		7B6BD6E58F5FACF4D20ABF51 /* ConnectionLink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConnectionLink.swift; sourceTree = "<group>"; };
 		7E4FDF148BBC28F8A702A7E2 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -37,6 +40,7 @@
 		A953252352CFD6A9B823FE55 /* VideoSurface.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VideoSurface.swift; sourceTree = "<group>"; };
 		C94444555F1E9CC350A69AFA /* TouchGesture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TouchGesture.swift; sourceTree = "<group>"; };
 		EDFEBB3F7F3C86E2C4E3AED7 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		FE63D83424B42AD238D41378 /* HostDiscovery.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HostDiscovery.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -74,6 +78,7 @@
 				38CF8F7CB8AED91B088EDB30 /* ViewerScreen.swift */,
 				7E4FDF148BBC28F8A702A7E2 /* Info.plist */,
 				5CFDAABB1194EC1780268A0D /* Assets.xcassets */,
+				FE63D83424B42AD238D41378 /* HostDiscovery.swift */,
 			);
 			name = App;
 			path = App;
@@ -109,6 +114,7 @@
 				7B6BD6E58F5FACF4D20ABF51 /* ConnectionLink.swift */,
 				5B2CFFF5F97E01DF04F6E73E /* SidepanelSignaling.swift */,
 				C94444555F1E9CC350A69AFA /* TouchGesture.swift */,
+				6AFCF2EFF25F3FFE98BF4590 /* HostPairing.swift */,
 			);
 			name = SidepanelCore;
 			path = Sources/SidepanelCore;
@@ -195,6 +201,8 @@
 				EB0BF0EEECAA526030F43022 /* ConnectionLink.swift in Sources */,
 				022809E948DC496AE72AE27A /* SidepanelSignaling.swift in Sources */,
 				793DE2919C72CEA8B8407C1F /* TouchGesture.swift in Sources */,
+				7A6727B3B63EF199C399F130 /* HostDiscovery.swift in Sources */,
+				E3C4EC0736562EE6461D5806 /* HostPairing.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

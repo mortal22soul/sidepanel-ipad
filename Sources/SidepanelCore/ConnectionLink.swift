@@ -27,7 +27,7 @@ struct ConnectionLink: Equatable, Sendable {
         URL(string: "http://\(host):48080/\(path)")!
     }
 
-    private static func isLocalIPv4(_ host: String) -> Bool {
+    static func isLocalIPv4(_ host: String) -> Bool {
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4 else { return false }
         let bytes = parts.compactMap { part -> UInt8? in
