@@ -1,0 +1,89 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import XCTest
+@testable import SidepanelCore
+
+final class ConnectionTests: XCTestCase {
+    func testAcceptsTheHostsSessionLink() throws {
+        let url = "http://192.168.240.1:48080/#" + String(repeating: "a", count: 64)
+        let link = try ConnectionLink(" \(url)\n")
+        XCTAssertEqual(link.urlString, url)
+        XCTAssertEqual(link.host, "192.168.240.1")
+        XCTAssertEqual(link.endpoint("offer").absoluteString, "http://192.168.240.1:48080/offer")
+    }
+
+    func testRejectsAnInvalidLinkOrNonLocalDestination() {
+        let token = String(repeating: "a", count: 64)
+        for url in [
+            "http://192.168.240.1:48080/",
+            "http://192.168.240.1:48080/#short",
+            "http://192.168.240.1:48081/#\(token)",
+            "http://8.8.8.8:48080/#\(token)",
+            "http://sidepanel.local:48080/#\(token)",
+            "http://user:pass@192.168.240.1:48080/#\(token)",
+            "http://192.168.240.1:48080/offer#\(token)",
+            "http://192.168.240.1:48080/?token=\(token)"
+        ] {
+            XCTAssertThrowsError(try ConnectionLink(url))
+        }
+    }
+
+    func testOfferAndAnswerUseTheExistingHostProtocol() async throws {
+        let client = try makeClient(token: "a")
+        let offer = try await client.offer()
+        XCTAssertEqual(offer.id, "test-peer")
+        XCTAssertEqual(offer.type, "offer")
+        XCTAssertEqual(offer.sdp, "v=0")
+        try await client.answer(id: offer.id, sdp: "v=0")
+    }
+
+    func testExpiredLinkReturnsARecoverableError() async throws {
+        let client = try makeClient(token: "b")
+        do {
+            _ = try await client.offer()
+            XCTFail("An expired link should fail.")
+        } catch ConnectionError.expiredLink {
+            // The user can replace the saved link from the host.
+        }
+    }
+
+    private func makeClient(token: String) throws -> SidepanelSignaling {
+        let link = try ConnectionLink("http://192.168.240.1:48080/#" + String(repeating: token, count: 64))
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HostProtocol.self]
+        return SidepanelSignaling(link: link, session: URLSession(configuration: configuration))
+    }
+}
+
+private final class HostProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        XCTAssertEqual(request.url?.host, "192.168.240.1")
+        XCTAssertNil(request.url?.fragment)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+
+        let authorized = request.value(forHTTPHeaderField: "Authorization") ==
+            "Bearer " + String(repeating: "a", count: 64)
+        let response: (status: Int, data: Data)
+        switch (authorized, request.url?.path) {
+        case (true, "/offer"):
+            response = (200, Data(#"{"id":"test-peer","type":"offer","sdp":"v=0"}"#.utf8))
+        case (true, "/answer"):
+            response = (204, Data())
+        default:
+            response = (401, Data())
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(
+            url: request.url!, statusCode: response.status, httpVersion: nil, headerFields: nil
+        )!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: response.data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}

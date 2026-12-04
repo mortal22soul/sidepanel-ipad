@@ -1,0 +1,37 @@
+name: Build Sidepanel Viewer
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v6
+      - name: Test signaling and touch logic
+        run: swift test
+      - name: Build the iPad simulator app
+        run: |
+          xcodebuild \
+            -project SidepanelViewer.xcodeproj \
+            -scheme SidepanelViewer \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Archive the simulator app
+        run: |
+          ditto -c -k --keepParent \
+            DerivedData/Build/Products/Debug-iphonesimulator/SidepanelViewer.app \
+            SidepanelViewer-simulator.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SidepanelViewer-simulator
+          path: SidepanelViewer-simulator.zip
+          if-no-files-found: error
