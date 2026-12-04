@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 struct TouchPacket: Equatable, Encodable {
     enum Kind: String, Encodable { case down, move, up, scroll, cancel }
