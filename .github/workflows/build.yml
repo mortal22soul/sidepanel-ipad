@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  simulator:
+  build:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v6
@@ -34,4 +34,25 @@ jobs:
         with:
           name: SidepanelViewer-simulator
           path: SidepanelViewer-simulator.zip
+          if-no-files-found: error
+      - name: Build the iPad device app
+        run: |
+          xcodebuild \
+            -project SidepanelViewer.xcodeproj \
+            -scheme SidepanelViewer \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Package the device app for personal signing
+        run: |
+          mkdir -p DerivedData/ipa/Payload
+          ditto DerivedData/Build/Products/Release-iphoneos/SidepanelViewer.app \
+            DerivedData/ipa/Payload/SidepanelViewer.app
+          ditto -c -k --keepParent DerivedData/ipa/Payload DerivedData/ipa/SidepanelViewer.ipa
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SidepanelViewer-device-unsigned
+          path: DerivedData/ipa/SidepanelViewer.ipa
           if-no-files-found: error

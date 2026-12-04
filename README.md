@@ -14,9 +14,11 @@ This version uses the host’s current session authorization. A remembered devic
 
 Open [SidepanelViewer.xcodeproj](SidepanelViewer.xcodeproj) in Xcode and use the **SidepanelViewer** scheme. The project targets iPadOS 17 or later and pins the [WebRTC Swift package](https://github.com/stasel/WebRTC/tree/158.0.0) at version 158.0.0.
 
-The [GitHub Actions workflow](.github/workflows/build.yml) runs the shared tests and builds an unsigned simulator app on a hosted Mac. The workflow can run from a GitHub repository even when development happens on Omarchy.
+The [GitHub Actions workflow](.github/workflows/build.yml) runs the shared tests on a hosted Mac and uploads both a simulator app and an unsigned device IPA.
 
-To run on a physical iPad, choose your development team and a unique bundle identifier in Xcode. For cloud delivery, sign a device archive using your Apple certificate and provisioning profile, then upload it to App Store Connect for TestFlight. [GitHub code signing guide](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications), [Apple distribution guide](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
+For personal installation from Linux, download the **SidepanelViewer-device-unsigned** artifact and extract `SidepanelViewer.ipa`. Connect and unlock your iPad over USB, then choose **Import IPA** in iLoader and sign in with your Apple Account there. Follow the iPad prompts to trust your developer account and enable Developer Mode. Free Apple Account signing expires after seven days, so refresh the app or reinstall it before then. [iLoader instructions](https://github.com/nab138/iloader#how-to-use), [Apple Personal Team details](https://developer.apple.com/help/account/basics/about-your-developer-account/)
+
+To install directly from Xcode, choose your development team and a unique bundle identifier. To use TestFlight, sign a device archive with your distribution certificate and provisioning profile and upload it to App Store Connect. [Apple distribution guide](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
 
 The signaling and gesture tests also run on Linux:
 
