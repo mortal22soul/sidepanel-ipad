@@ -16,6 +16,9 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var permissionDenied = false
     @Published private(set) var connectionDetails = ""
     @Published private(set) var autoConnectPreference = UserDefaults.standard.object(forKey: "autoConnect") as? Bool ?? true
+    @Published private(set) var autoConnectPaused = UserDefaults.standard.bool(forKey: "autoConnectPaused") {
+        didSet { UserDefaults.standard.set(autoConnectPaused, forKey: "autoConnectPaused") }
+    }
 
     private var peer: PeerSession?
     private var negotiation: Task<Void, Never>?
@@ -41,6 +44,9 @@ final class ViewerModel: ObservableObject {
     private var firstFrameMilliseconds: Int64?
     private var timingScope = "Connection attempt"
     private var pairingRequired = false
+    private var allowsAutomaticConnection: Bool {
+        autoConnectPreference && !autoConnectPaused && !userPaused
+    }
 
     func enterForeground() {
         guard discoveryTask == nil else { return }
@@ -107,7 +113,7 @@ final class ViewerModel: ObservableObject {
     }
 
     private func tryAutoConnect() {
-        guard discoveryTask != nil, finishedFirstUSBProbe, autoConnectPreference, !userPaused, !pairingRequired,
+        guard discoveryTask != nil, finishedFirstUSBProbe, allowsAutomaticConnection, !pairingRequired,
               status == .ready, reconnectTask == nil, reconnectAttempts <= maximumReconnectAttempts, let pairedHost else { return }
         let candidates = routes.filter { $0.fingerprint == pairedHost.fingerprint }
         guard !candidates.isEmpty else { return }
@@ -120,6 +126,7 @@ final class ViewerModel: ObservableObject {
         autoConnectPreference = enabled
         UserDefaults.standard.set(enabled, forKey: "autoConnect")
         if enabled {
+            autoConnectPaused = false
             userPaused = false
             reconnectAttempts = 0
             tryAutoConnect()
@@ -155,6 +162,7 @@ final class ViewerModel: ObservableObject {
     }
 
     func connect(to host: DiscoveredHost) {
+        autoConnectPaused = false
         userPaused = false
         reconnectAttempts = 0
         routeIndex = 0
@@ -203,6 +211,7 @@ final class ViewerModel: ObservableObject {
 
     func forgetHost() {
         disconnect()
+        autoConnectPaused = false
         SavedHost.remove()
         pairedHost = nil
         pairingRequired = false
@@ -297,6 +306,9 @@ final class ViewerModel: ObservableObject {
     }
 
     func disconnect() {
+        if status == .playing || selectedRoute != nil {
+            autoConnectPaused = true
+        }
         userPaused = true
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -377,7 +389,7 @@ final class ViewerModel: ObservableObject {
     private func fail(_ error: Error, retry: Bool = false) {
         resetConnection()
         message = ((error as? LocalizedError) ?? ConnectionError.videoUnavailable).localizedDescription
-        guard retry, !userPaused, autoConnectPreference, discoveryTask != nil else { return }
+        guard retry, allowsAutomaticConnection, discoveryTask != nil else { return }
         reconnectAttempts += 1
         guard reconnectAttempts <= maximumReconnectAttempts else { return }
         routeIndex += 1

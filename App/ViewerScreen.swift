@@ -186,6 +186,10 @@ struct ViewerScreen: View {
             if viewer.pairedHost != nil {
                 Toggle("Connect automatically", isOn: Binding(
                     get: { viewer.autoConnectPreference }, set: viewer.setAutoConnect))
+                if viewer.autoConnectPreference && viewer.autoConnectPaused {
+                    Text("Automatic connection is paused. Tap Connect to resume.")
+                        .foregroundStyle(.secondary)
+                }
                 Button("Forget paired computer") { viewer.forgetHost() }
                     .font(.callout)
             }
