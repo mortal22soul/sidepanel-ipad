@@ -17,7 +17,8 @@ final class HostDiscovery {
                 guard case let .service(name, _, _, _) = result.endpoint,
                       case let .bonjour(record) = result.metadata,
                       let ip = record["ip"], let id = record["id"] else { return nil }
-                return DiscoveredHost(address: ip, fingerprint: id, name: name, version: Int(record["v"] ?? "") ?? 1)
+                return DiscoveredHost(address: ip, fingerprint: id, name: record["name"] ?? name,
+                                      version: Int(record["v"] ?? "") ?? 1)
             }.sorted { $0.name < $1.name }
             Task { @MainActor in
                 guard self?.browser != nil else { return }
@@ -83,6 +84,21 @@ enum PairingClient {
               let advertisement = try? JSONDecoder().decode(Advertisement.self, from: data) else { return nil }
         return DiscoveredHost(address: address, fingerprint: advertisement.id, name: advertisement.name ?? name,
                               version: advertisement.version ?? 1)
+    }
+
+    static func probeLAN(for saved: PairedHost?) async -> [DiscoveredHost] {
+        guard let saved else { return [] }
+        let addresses = saved.lanAddresses
+        return await withTaskGroup(of: DiscoveredHost?.self) { group in
+            for address in addresses {
+                group.addTask { await probe(address: address, name: saved.name) }
+            }
+            var reachable: [String: DiscoveredHost] = [:]
+            for await host in group {
+                if let host { reachable[host.address] = host }
+            }
+            return addresses.compactMap { reachable[$0] }
+        }
     }
 
     static func pair(with host: DiscoveredHost, code: String) async throws -> PairedHost {

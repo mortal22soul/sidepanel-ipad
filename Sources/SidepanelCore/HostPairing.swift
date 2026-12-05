@@ -1,6 +1,8 @@
 import Foundation
 
 struct DiscoveredHost: Hashable, Sendable, Identifiable {
+    static let usbAddress = "192.168.240.1"
+
     let address: String
     let fingerprint: String
     let name: String
@@ -20,7 +22,7 @@ struct DiscoveredHost: Hashable, Sendable, Identifiable {
         let prefix = Array(fingerprint.prefix(16).uppercased())
         return stride(from: 0, to: 16, by: 4).map { String(prefix[$0..<$0 + 4]) }.joined(separator: "-")
     }
-    var isUSB: Bool { address == "192.168.240.1" }
+    var isUSB: Bool { address == Self.usbAddress }
     var nativeURL: URL { URL(string: "https://\(address):48081/")! }
 }
 
@@ -44,12 +46,22 @@ struct PairedHost: Codable, Sendable {
     let name: String
     let credential: String
     let lastLANAddress: String?
+    private let advertisedLANAddresses: [String]?
 
-    init(host: DiscoveredHost, credential: String, lastLANAddress: String? = nil) {
+    init(host: DiscoveredHost, credential: String, lastLANAddress: String? = nil, advertisedLANAddresses: [String]? = nil) {
         address = host.address
         fingerprint = host.fingerprint
         name = host.name
         self.credential = credential
         self.lastLANAddress = host.isUSB ? lastLANAddress : host.address
+        self.advertisedLANAddresses = advertisedLANAddresses.map { Array($0.prefix(4)) }
+    }
+
+    var lanAddresses: [String] {
+        var seen = Set<String>()
+        let candidates = [lastLANAddress, address].compactMap { $0 } + (advertisedLANAddresses ?? [])
+        return Array(candidates.filter {
+            $0 != DiscoveredHost.usbAddress && ConnectionLink.isLocalIPv4($0) && seen.insert($0).inserted
+        }.prefix(4))
     }
 }

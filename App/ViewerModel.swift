@@ -83,10 +83,8 @@ final class ViewerModel: ObservableObject {
     private func probeHosts() async {
         guard status == .ready else { return }
         let saved = pairedHost
-        let usbAddress = "192.168.240.1"
-        async let usb = PairingClient.probe(address: usbAddress, name: "Sidepanel over USB")
-        async let previous = PairingClient.probe(address: saved?.lastLANAddress ?? (saved?.address == usbAddress ? "" : saved?.address ?? ""),
-                                               name: saved?.name ?? "Sidepanel")
+        async let usb = PairingClient.probe(address: DiscoveredHost.usbAddress, name: "Sidepanel over USB")
+        async let previous = PairingClient.probeLAN(for: saved)
         let wired = await usb
         guard !Task.isCancelled else { return }
         // Bonjour may report Wi-Fi before the directly attached host responds.
@@ -97,7 +95,7 @@ final class ViewerModel: ObservableObject {
 
         let lan = await previous
         guard !Task.isCancelled else { return }
-        probedHosts = [wired, lan].compactMap { $0 }
+        probedHosts = [wired].compactMap { $0 } + lan
         refreshHosts()
     }
 
@@ -175,7 +173,7 @@ final class ViewerModel: ObservableObject {
         guard let pairedHost, isPaired(host) else { return }
         connect(PairingClient.signaling(for: host, credential: pairedHost.credential), host: host, launch: launch) { [weak self] in
             let updated = PairedHost(host: host, credential: pairedHost.credential,
-                                     lastLANAddress: pairedHost.lastLANAddress)
+                                     lastLANAddress: pairedHost.lastLANAddress, advertisedLANAddresses: pairedHost.lanAddresses)
             SavedHost.store(updated)
             self?.pairedHost = updated
         }
@@ -362,7 +360,13 @@ final class ViewerModel: ObservableObject {
             connectionDetails = "Host · " + host.address
             Task { [weak self, weak session] in
                 guard let session, let route = await session.selectedRoute(),
-                      let self, self.peer === session, !route.address.isEmpty else { return }
+                      let self, self.peer === session else { return }
+                if let paired = self.pairedHost, let addresses = route.lanAddresses {
+                    let updated = PairedHost(host: host, credential: paired.credential,
+                                             lastLANAddress: paired.lastLANAddress, advertisedLANAddresses: addresses)
+                    if SavedHost.store(updated) { self.pairedHost = updated }
+                }
+                guard !route.address.isEmpty else { return }
                 let transport = route.transport.isEmpty ? "Media route" : route.transport
                 self.connectionDetails += "\n" + transport + " · " + route.address
             }

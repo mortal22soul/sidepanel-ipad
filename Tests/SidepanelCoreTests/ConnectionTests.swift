@@ -33,6 +33,20 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(PairedHost(host: usb, credential: "key", lastLANAddress: lan.address).lastLANAddress, lan.address)
     }
 
+    func testUSBPairingKeepsLocalLANAddressesForReconnect() throws {
+        let fingerprint = String(repeating: "a", count: 64)
+        let usb = try XCTUnwrap(DiscoveredHost(address: DiscoveredHost.usbAddress, fingerprint: fingerprint, name: "Host"))
+        let paired = PairedHost(host: usb, credential: "key", lastLANAddress: "192.168.1.2",
+                                advertisedLANAddresses: ["10.0.0.4", usb.address, "8.8.8.8", "192.168.1.2"])
+        let restored = try JSONDecoder().decode(PairedHost.self, from: JSONEncoder().encode(paired))
+        XCTAssertEqual(restored.lanAddresses, ["192.168.1.2", "10.0.0.4"])
+
+        let original = Data(#"{"address":"192.168.1.2","fingerprint":"abc","name":"Host","credential":"old"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(PairedHost.self, from: original).lanAddresses, ["192.168.1.2"])
+        let oldRoute = Data(#"{"address":"192.168.240.1","transport":"USB Ethernet"}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(SidepanelRoute.self, from: oldRoute).lanAddresses)
+    }
+
     func testAcceptsTheHostsSessionLink() throws {
         let url = "http://192.168.240.1:48080/#" + String(repeating: "a", count: 64)
         let link = try ConnectionLink(" \(url)\n")

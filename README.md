@@ -9,7 +9,7 @@ A native SwiftUI viewer for the Sidepanel Omarchy host. It uses the host’s exi
 3. Open the iPad app again to connect to the saved host. The paired iPad can start a display while the host is idle if the desktop allows viewer starts. Use **Connect automatically** to control this on the iPad.
 4. Turn the iPad sideways for a full 4:3 view. Tap, drag, or scroll with two fingers. The display controls offer connection details and **Disconnect**.
 
-The viewer lists each discovered computer once and prefers the default USB address when that route is available. It checks the saved LAN address as a fallback. If Bonjour cannot find the host, use **Add a host by IP or name**. Older hosts require an active display and use the original setup code. Use **Use a link or QR code** for the legacy viewer flow.
+The viewer lists each discovered computer once and prefers the default USB address when that route is available. After a successful connection it saves the verified host's LAN addresses, including when you first connect over USB. It checks those addresses if Bonjour is unavailable. If the host's address changes and the network blocks Bonjour, use **Add a host by IP or name**. Older hosts require an active display and use the original setup code. Use **Use a link or QR code** for the legacy viewer flow.
 
 The iPad stores its verified host identity and pairing credential in Keychain. If the host revokes access or changes identity, compare the new host ID and approve a new request. Use **Forget paired computer** if you want to clear the saved host manually. Tapping **Disconnect** pauses automatic connection across app relaunches. Tap **Connect** beside the paired host or turn **Connect automatically** off and on to resume.
 

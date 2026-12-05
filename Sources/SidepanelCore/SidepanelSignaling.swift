@@ -50,6 +50,7 @@ enum ConnectionError: LocalizedError {
 struct SidepanelRoute: Decodable {
     let address: String
     let transport: String
+    let lanAddresses: [String]?
 }
 
 struct SidepanelOffer: Decodable {
