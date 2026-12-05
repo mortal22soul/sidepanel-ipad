@@ -13,7 +13,7 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var availableHosts: [DiscoveredHost] = []
     @Published var message: String?
     @Published private(set) var approval: PairingClient.Approval?
-    @Published private(set) var permissionDenied = false
+    @Published private(set) var discoveryFailure: HostDiscovery.Failure?
     @Published private(set) var connectionDetails = ""
     @Published private(set) var autoConnectPreference = UserDefaults.standard.object(forKey: "autoConnect") as? Bool ?? true
     @Published private(set) var autoConnectPaused = UserDefaults.standard.bool(forKey: "autoConnectPaused") {
@@ -57,8 +57,8 @@ final class ViewerModel: ObservableObject {
         discovery.start { [weak self] hosts in
             self?.advertisedHosts = hosts
             self?.refreshHosts()
-        } onPermissionDenied: { [weak self] denied in
-            self?.permissionDenied = denied
+        } onFailure: { [weak self] failure in
+            self?.discoveryFailure = failure
         }
         discoveryTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -72,6 +72,7 @@ final class ViewerModel: ObservableObject {
         discoveryTask?.cancel()
         discoveryTask = nil
         discovery.stop()
+        discoveryFailure = nil
         advertisedHosts = []
         probedHosts = []
         availableHosts = []
@@ -275,7 +276,15 @@ final class ViewerModel: ObservableObject {
 
         negotiation = Task { [weak self] in
             do {
-                try await session.start(using: signaling)
+                try await session.start(using: signaling) { phase in
+                    guard let self, self.peer === session else { return }
+                    switch phase {
+                    case .awaitingDisplay:
+                        self.connectionDetails = "Waiting for Omarchy to create the display…"
+                    case .negotiatingMedia:
+                        self.connectionDetails = "Negotiating video…"
+                    }
+                }
             } catch {
                 guard !Task.isCancelled, let self, self.peer === session else { return }
                 if host != nil, let failure = error as? ConnectionError, case .expiredLink = failure {

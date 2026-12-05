@@ -78,7 +78,7 @@ final class SidepanelSignaling {
 
     deinit { session.finishTasksAndInvalidate() }
 
-    func offer() async throws -> SidepanelOffer {
+    func offer(onHostStarting: @MainActor () -> Void = {}) async throws -> SidepanelOffer {
         let deadline = ContinuousClock.now + .seconds(12)
         var data: Data
         while true {
@@ -86,6 +86,8 @@ final class SidepanelSignaling {
                 data = try await post("offer")
                 break
             } catch ConnectionError.hostStarting where ContinuousClock.now < deadline {
+                try Task.checkCancellation()
+                await onHostStarting()
                 try await Task.sleep(for: .milliseconds(350))
             }
         }

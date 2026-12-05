@@ -3,6 +3,8 @@ import Foundation
 
 @MainActor
 final class PeerSession: NSObject {
+    enum NegotiationPhase { case awaitingDisplay, negotiatingMedia }
+
     private static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
         return RTCPeerConnectionFactory(
@@ -18,7 +20,7 @@ final class PeerSession: NSObject {
     var onStateChange: ((RTCPeerConnectionState) -> Void)?
     var onVideo: ((RTCVideoTrack) -> Void)?
 
-    func start(using signaling: SidepanelSignaling) async throws {
+    func start(using signaling: SidepanelSignaling, onPhase: @MainActor (NegotiationPhase) -> Void) async throws {
         let configuration = RTCConfiguration()
         configuration.sdpSemantics = .unifiedPlan
         configuration.iceServers = []
@@ -29,13 +31,14 @@ final class PeerSession: NSObject {
         }
         connection = peer
 
-        let offer = try await signaling.offer()
+        let offer = try await signaling.offer { onPhase(.awaitingDisplay) }
         if Task.isCancelled {
             await signaling.release(id: offer.id)
             throw CancellationError()
         }
         self.signaling = signaling
         offerID = offer.id
+        onPhase(.negotiatingMedia)
         let remote = RTCSessionDescription(type: .offer, sdp: offer.sdp)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             peer.setRemoteDescription(remote) { error in

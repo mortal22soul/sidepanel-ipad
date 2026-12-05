@@ -154,9 +154,12 @@ struct ViewerScreen: View {
 
     private var nearbyDisplays: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if viewer.permissionDenied {
+            if viewer.discoveryFailure == .permissionDenied {
                 Text("Allow Local Network access in Settings to find or connect to Sidepanel.")
                     .foregroundStyle(.orange)
+            } else if viewer.discoveryFailure == .unavailable, viewer.availableHosts.isEmpty {
+                Text("Automatic discovery is unavailable. Add your host by IP or hostname.")
+                    .foregroundStyle(.secondary)
             } else if viewer.availableHosts.isEmpty {
                 Text("Looking for Sidepanel hosts. If your host is missing, add its IP or hostname.")
                     .foregroundStyle(.secondary)

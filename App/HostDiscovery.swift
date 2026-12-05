@@ -6,13 +6,15 @@ import Security
 
 @MainActor
 final class HostDiscovery {
+    enum Failure: Equatable { case permissionDenied, unavailable }
+
     private var browser: NWBrowser?
 
     func start(onChange: @escaping @MainActor ([DiscoveredHost]) -> Void,
-               onPermissionDenied: @escaping @MainActor (Bool) -> Void) {
+               onFailure: @escaping @MainActor (Failure?) -> Void) {
         guard browser == nil else { return }
         let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_sidepanel._tcp", domain: nil), using: .tcp)
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
+        browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
             let hosts = results.compactMap { result -> DiscoveredHost? in
                 guard case let .service(name, _, _, _) = result.endpoint,
                       case let .bonjour(record) = result.metadata,
@@ -21,19 +23,24 @@ final class HostDiscovery {
                                       version: Int(record["v"] ?? "") ?? 1)
             }.sorted { $0.name < $1.name }
             Task { @MainActor in
-                guard self?.browser != nil else { return }
+                guard let browser, self?.browser === browser else { return }
                 onChange(Array(hosts.prefix(16)))
             }
         }
-        browser.stateUpdateHandler = { state in
-            let denied: Bool
+        browser.stateUpdateHandler = { [weak self, weak browser] state in
+            let failure: Failure?
             switch state {
             case .waiting(.dns(let code)), .failed(.dns(let code)):
-                denied = code == -65570 // kDNSServiceErr_PolicyDenied
+                failure = code == -65570 ? .permissionDenied : .unavailable // kDNSServiceErr_PolicyDenied
+            case .waiting, .failed:
+                failure = .unavailable
             default:
-                denied = false
+                failure = nil
             }
-            Task { @MainActor in onPermissionDenied(denied) }
+            Task { @MainActor in
+                guard let browser, self?.browser === browser else { return }
+                onFailure(failure)
+            }
         }
         self.browser = browser
         browser.start(queue: .main)

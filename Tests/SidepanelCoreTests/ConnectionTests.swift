@@ -80,6 +80,23 @@ final class ConnectionTests: XCTestCase {
         try await client.answer(id: offer.id, sdp: "v=0")
     }
 
+    func testOfferReportsWhenTheHostIsCreatingTheDisplay() async throws {
+        let client = try makeClient(token: "c")
+        let awaitingDisplay = expectation(description: "Host is creating the display")
+        let offer = Task {
+            try await client.offer {
+                awaitingDisplay.fulfill()
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        do {
+            _ = try await offer.value
+            XCTFail("The attempt should be cancelled while the display is starting.")
+        } catch is CancellationError {
+            await fulfillment(of: [awaitingDisplay], timeout: 1)
+        }
+    }
+
     func testExpiredLinkReturnsARecoverableError() async throws {
         let client = try makeClient(token: "b")
         do {
@@ -116,6 +133,9 @@ private final class HostProtocol: URLProtocol {
             response = (200, Data(#"{"id":"test-peer","type":"offer","sdp":"v=0"}"#.utf8))
         case (true, "/answer"):
             response = (204, Data())
+        case (false, "/offer") where request.value(forHTTPHeaderField: "Authorization") ==
+            "Bearer " + String(repeating: "c", count: 64):
+            response = (425, Data())
         default:
             response = (401, Data())
         }
