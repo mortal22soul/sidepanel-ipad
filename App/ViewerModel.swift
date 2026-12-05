@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import UIKit
 import WebRTC
@@ -5,6 +6,7 @@ import WebRTC
 @MainActor
 final class ViewerModel: ObservableObject {
     enum Status { case ready, connecting, playing }
+    private static let playbackLog = Logger(subsystem: "org.sidepanel.viewer", category: "Playback")
 
     @Published private(set) var status: Status = .ready
     @Published private(set) var video: RTCVideoTrack?
@@ -84,7 +86,8 @@ final class ViewerModel: ObservableObject {
     private func probeHosts() async {
         guard status == .ready else { return }
         let saved = pairedHost
-        async let usb = PairingClient.probe(address: DiscoveredHost.usbAddress, name: "Sidepanel over USB")
+        // Give the directly connected host time to respond before starting a LAN session.
+        async let usb = PairingClient.probe(address: DiscoveredHost.usbAddress, name: "Sidepanel over USB", timeout: 0.75)
         async let previous = PairingClient.probeLAN(for: saved)
         let wired = await usb
         guard !Task.isCancelled else { return }
@@ -352,7 +355,9 @@ final class ViewerModel: ObservableObject {
         guard video === track, let peer, status == .connecting else { return }
         if let measurementStart {
             let parts = measurementStart.duration(to: .now).components
-            firstFrameMilliseconds = parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000
+            let elapsed = parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000
+            firstFrameMilliseconds = elapsed
+            Self.playbackLog.info("First decoded frame: \(elapsed, privacy: .public) ms (\(self.timingScope, privacy: .public))")
             self.measurementStart = nil
         }
         receivedFrame = true

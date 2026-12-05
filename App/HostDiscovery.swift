@@ -82,9 +82,9 @@ enum PairingClient {
     private struct ApprovalRequest: Encodable { let device: String }
     private struct Enrollment: Encodable { let pin: String; let credential: String }
 
-    static func probe(address: String, name: String) async -> DiscoveredHost? {
+    static func probe(address: String, name: String, timeout: TimeInterval = 1.5) async -> DiscoveredHost? {
         guard ConnectionLink.isLocalIPv4(address), let url = URL(string: "http://\(address):48080/discover") else { return nil }
-        let session = NoRedirects().session(timeout: 1.5)
+        let session = NoRedirects().session(timeout: timeout)
         defer { session.finishTasksAndInvalidate() }
         guard let (data, response) = try? await session.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1024,
