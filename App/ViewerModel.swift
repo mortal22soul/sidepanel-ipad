@@ -11,6 +11,10 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var pairedHost = SavedHost.load()
     @Published private(set) var availableHosts: [DiscoveredHost] = []
     @Published var message: String?
+    @Published private(set) var approval: PairingClient.Approval?
+    @Published private(set) var permissionDenied = false
+    @Published private(set) var connectionDetails = ""
+    @Published private(set) var autoConnectPreference = UserDefaults.standard.object(forKey: "autoConnect") as? Bool ?? true
 
     private var peer: PeerSession?
     private var negotiation: Task<Void, Never>?
@@ -20,15 +24,26 @@ final class ViewerModel: ObservableObject {
     private var discoveryTask: Task<Void, Never>?
     private var advertisedHosts: [DiscoveredHost] = []
     private var probedHosts: [DiscoveredHost] = []
-    private var autoConnect = true
+    private var userPaused = false
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectAttempts = 0
+    private var routeIndex = 0
+    private var routes: [DiscoveredHost] = []
+    private var manualHosts: [DiscoveredHost] = []
+    private var selectedRoute: DiscoveredHost?
+    private var readyAction: (() -> Void)?
+    private var receivedFrame = false
     private var pairingRequired = false
 
     func enterForeground() {
         guard discoveryTask == nil else { return }
-        autoConnect = true
+        reconnectAttempts = 0
+        routeIndex = 0
         discovery.start { [weak self] hosts in
             self?.advertisedHosts = hosts
             self?.refreshHosts()
+        } onPermissionDenied: { [weak self] denied in
+            self?.permissionDenied = denied
         }
         discoveryTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -45,35 +60,75 @@ final class ViewerModel: ObservableObject {
         advertisedHosts = []
         probedHosts = []
         availableHosts = []
-        disconnect()
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        resetConnection()
     }
 
     private func probeHosts() async {
         guard status == .ready else { return }
-        if let saved = pairedHost, advertisedHosts.contains(where: { $0.fingerprint == saved.fingerprint }) {
-            probedHosts = []
-            refreshHosts()
-            return
-        }
-        if pairedHost == nil && !advertisedHosts.isEmpty { return }
         let saved = pairedHost
         let usbAddress = "192.168.240.1"
         async let usb = PairingClient.probe(address: usbAddress, name: "Sidepanel over USB")
-        let previous = saved?.address == usbAddress ? nil : await PairingClient.probe(
-            address: saved?.address ?? "", name: saved?.name ?? "Sidepanel"
-        )
-        let hosts = [await usb, previous].compactMap { $0 }
+        async let previous = PairingClient.probe(address: saved?.lastLANAddress ?? (saved?.address == usbAddress ? "" : saved?.address ?? ""),
+                                               name: saved?.name ?? "Sidepanel")
+        let results = await (usb, previous)
+        let hosts = [results.0, results.1].compactMap { $0 }
         guard !Task.isCancelled else { return }
         probedHosts = hosts
         refreshHosts()
     }
 
     private func refreshHosts() {
+        var addresses = Set<String>()
+        let candidates = advertisedHosts + probedHosts + manualHosts
+        routes = (candidates.filter(\.isUSB) + candidates.filter { !$0.isUSB }).filter {
+            addresses.insert($0.fingerprint + "@" + $0.address).inserted
+        }
         var ids = Set<String>()
-        availableHosts = (advertisedHosts + probedHosts).filter { ids.insert($0.id).inserted }
-        if autoConnect, !pairingRequired, status == .ready, let pairedHost,
-           let host = availableHosts.first(where: { $0.fingerprint == pairedHost.fingerprint }) {
-            connect(to: host)
+        availableHosts = routes.filter { ids.insert($0.fingerprint).inserted }
+        tryAutoConnect()
+    }
+
+    private func tryAutoConnect() {
+        guard discoveryTask != nil, autoConnectPreference, !userPaused, !pairingRequired,
+              status == .ready, reconnectTask == nil, reconnectAttempts <= 6, let pairedHost else { return }
+        let candidates = routes.filter { $0.fingerprint == pairedHost.fingerprint }
+        guard !candidates.isEmpty else { return }
+        connectRoute(candidates[routeIndex % candidates.count])
+    }
+
+    func setAutoConnect(_ enabled: Bool) {
+        autoConnectPreference = enabled
+        UserDefaults.standard.set(enabled, forKey: "autoConnect")
+        if enabled {
+            userPaused = false
+            reconnectAttempts = 0
+            tryAutoConnect()
+        }
+    }
+
+    func addHost(_ address: String) {
+        guard status == .ready else { return }
+        userPaused = true
+        status = .connecting
+        connectionDetails = "Looking up the host…"
+        message = nil
+        negotiation = Task { [weak self] in
+            let addresses = await PairingClient.resolve(address)
+            for candidate in addresses {
+                let host = await PairingClient.probe(address: candidate, name: "Sidepanel")
+                guard !Task.isCancelled, let self else { return }
+                if let host {
+                    self.manualHosts.removeAll { $0.address == candidate }
+                    self.manualHosts.append(host)
+                    self.status = .ready
+                    self.refreshHosts()
+                    return
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.fail(PairingClient.Failure.unreachable)
         }
     }
 
@@ -82,21 +137,37 @@ final class ViewerModel: ObservableObject {
     }
 
     func connect(to host: DiscoveredHost) {
+        userPaused = false
+        reconnectAttempts = 0
+        routeIndex = 0
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        connectRoute(host)
+    }
+
+    private func connectRoute(_ host: DiscoveredHost) {
         guard let pairedHost, isPaired(host) else { return }
-        connect(PairingClient.signaling(for: host, credential: pairedHost.credential), paired: true) { [weak self] in
-            let updated = PairedHost(host: host, credential: pairedHost.credential)
+        connect(PairingClient.signaling(for: host, credential: pairedHost.credential), host: host) { [weak self] in
+            let updated = PairedHost(host: host, credential: pairedHost.credential,
+                                     lastLANAddress: pairedHost.lastLANAddress)
             SavedHost.store(updated)
             self?.pairedHost = updated
         }
     }
 
-    func pair(with host: DiscoveredHost, code: String) {
+    func pair(with host: DiscoveredHost, code: String? = nil) {
         resetConnection()
         status = .connecting
+        connectionDetails = "Requesting approval…"
         message = nil
         negotiation = Task { [weak self] in
             do {
-                let paired = try await PairingClient.pair(with: host, code: code)
+                let paired: PairedHost
+                if let code {
+                    paired = try await PairingClient.pair(with: host, code: code)
+                } else {
+                    paired = try await PairingClient.approve(with: host) { [weak self] in self?.approval = $0 }
+                }
                 guard !Task.isCancelled, let self else { return }
                 guard SavedHost.store(paired) else {
                     self.fail(PairingClient.Failure.unavailable)
@@ -104,7 +175,6 @@ final class ViewerModel: ObservableObject {
                 }
                 self.pairedHost = paired
                 self.pairingRequired = false
-                self.autoConnect = true
                 self.connect(to: host)
             } catch {
                 guard !Task.isCancelled, let self else { return }
@@ -130,39 +200,43 @@ final class ViewerModel: ObservableObject {
     }
 
     func connect(_ link: ConnectionLink) {
-        autoConnect = false
-        connect(SidepanelSignaling(link: link), paired: false) { [weak self] in
+        userPaused = true
+        connect(SidepanelSignaling(link: link), host: nil) { [weak self] in
             SavedLink.store(link)
             self?.savedLink = link
         }
     }
 
-    private func connect(_ signaling: SidepanelSignaling, paired: Bool, onReady: @escaping () -> Void) {
+    private func connect(_ signaling: SidepanelSignaling, host: DiscoveredHost?, onReady: @escaping () -> Void) {
         resetConnection()
         status = .connecting
         message = nil
 
+        selectedRoute = host
+        connectionDetails = "Negotiating video…"
+        readyAction = onReady
         let session = PeerSession()
         peer = session
         session.onVideo = { [weak self, weak session] video in
             guard let self, let session, self.peer === session else { return }
             self.video = video
-            self.showVideoIfReady(for: session, onReady: onReady)
+            self.showVideoIfReady(for: session)
         }
         session.onStateChange = { [weak self, weak session] state in
             guard let self, let session, self.peer === session else { return }
             self.reconnectGrace?.cancel()
             switch state {
             case .connected:
-                self.showVideoIfReady(for: session, onReady: onReady)
+                self.connectionDetails = "Waiting for the first frame…"
+                self.showVideoIfReady(for: session)
             case .disconnected:
                 self.reconnectGrace = Task { [weak self, weak session] in
                     try? await Task.sleep(for: .seconds(5))
                     guard !Task.isCancelled, let self, let session, self.peer === session else { return }
-                    self.fail(ConnectionError.peerDisconnected)
+                    self.fail(ConnectionError.peerDisconnected, retry: host != nil)
                 }
             case .failed, .closed:
-                self.fail(ConnectionError.peerDisconnected)
+                self.fail(ConnectionError.peerDisconnected, retry: host != nil)
             default:
                 break
             }
@@ -173,12 +247,20 @@ final class ViewerModel: ObservableObject {
                 try await session.start(using: signaling)
             } catch {
                 guard !Task.isCancelled, let self, self.peer === session else { return }
-                if paired, let failure = error as? ConnectionError, case .expiredLink = failure {
+                if host != nil, let failure = error as? ConnectionError, case .expiredLink = failure {
                     self.pairingRequired = true
                     self.resetConnection()
-                    self.message = "Pair this iPad again using the setup code on Omarchy."
+                    self.message = "This iPad is no longer authorized. Pair again on Omarchy."
                 } else {
-                    self.fail(error)
+                    let retry: Bool
+                    switch error as? ConnectionError {
+                    case .hostStartsDisabled, .hostFailure:
+                        self.userPaused = true
+                        retry = false
+                    default:
+                        retry = host != nil
+                    }
+                    self.fail(error, retry: retry)
                 }
             }
         }
@@ -186,12 +268,14 @@ final class ViewerModel: ObservableObject {
         deadline = Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
             guard !Task.isCancelled, let self, self.peer === session, self.status == .connecting else { return }
-            self.fail(ConnectionError.timedOut)
+            self.fail(ConnectionError.timedOut, retry: host != nil)
         }
     }
 
     func disconnect() {
-        autoConnect = false
+        userPaused = true
+        reconnectTask?.cancel()
+        reconnectTask = nil
         resetConnection()
     }
 
@@ -203,6 +287,10 @@ final class ViewerModel: ObservableObject {
         peer = nil
         oldPeer?.close()
         video = nil
+        receivedFrame = false
+        readyAction = nil
+        approval = nil
+        selectedRoute = nil
         status = .ready
     }
 
@@ -215,15 +303,39 @@ final class ViewerModel: ObservableObject {
         peer?.send(packet)
     }
 
-    private func showVideoIfReady(for session: PeerSession, onReady: () -> Void) {
-        guard status == .connecting, session.state == .connected, video != nil else { return }
+    func firstFrame(for track: RTCVideoTrack) {
+        guard video === track, let peer, status == .connecting else { return }
+        receivedFrame = true
+        showVideoIfReady(for: peer)
+    }
+
+    private func showVideoIfReady(for session: PeerSession) {
+        guard status == .connecting, session.state == .connected, receivedFrame else { return }
         deadline?.cancel()
-        onReady()
+        readyAction?()
+        readyAction = nil
+        reconnectAttempts = 0
+        if let host = selectedRoute {
+            connectionDetails = host.isUSB ? "USB Ethernet · " + host.address : "Local network · " + host.address
+        } else {
+            connectionDetails = "Browser-link session"
+        }
         status = .playing
     }
 
-    private func fail(_ error: Error) {
+    private func fail(_ error: Error, retry: Bool = false) {
         resetConnection()
         message = ((error as? LocalizedError) ?? ConnectionError.videoUnavailable).localizedDescription
+        guard retry, !userPaused, autoConnectPreference, discoveryTask != nil, reconnectAttempts < 6 else { return }
+        reconnectAttempts += 1
+        routeIndex += 1
+        let delay = min(reconnectAttempts * 2, 10)
+        reconnectTask?.cancel()
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.reconnectTask = nil
+            self.tryAutoConnect()
+        }
     }
 }

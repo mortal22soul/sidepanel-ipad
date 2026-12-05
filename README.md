@@ -4,11 +4,14 @@ A native SwiftUI viewer for the Sidepanel Omarchy host. It uses the host’s exi
 
 ## Connect
 
-1. Start a display in Sidepanel on Omarchy. Select **USB Ethernet** for the wired iPad or your LAN interface for Wi-Fi. Enable **Allow iPad touch** on the host if you want to control the display.
-2. Open the iPad app, allow Local Network access, and tap **Pair** beside the discovered host. Enter the setup code from the Omarchy app or quick tray. The iPad saves the host identity and pairing credential in its Keychain. On later sessions, opening the app connects automatically when the host display is active.
-3. Turn the iPad sideways for a full 4:3 view. Tap to click, drag with one finger, and scroll with two fingers. Use the on-screen disconnect button to return to the host picker.
+1. Open Sidepanel once on Omarchy. If you want touch control, enable **Allow iPad touch** before connecting.
+2. Open the iPad app, allow Local Network access, and tap **Pair** beside your computer. Compare the host ID and request reference on the iPad and Omarchy. Approve the request in the desktop window or quick tray.
+3. Open the iPad app again to connect to the saved host. The paired iPad can start a display while the host is idle if the desktop allows viewer starts. Use **Connect automatically** to control this on the iPad.
+4. Turn the iPad sideways for a full 4:3 view. Tap, drag, or scroll with two fingers. The display controls offer connection details and **Disconnect**.
 
-The host publishes active sessions with Bonjour. The app also checks the default USB address and the last known address of the paired computer. Use **Use a link or QR code** with older hosts. Those links work for one session at a time.
+The viewer lists each discovered computer once and prefers the default USB address when that route is available. It checks the saved LAN address as a fallback. If Bonjour cannot find the host, use **Add a host by IP or name**. Older hosts require an active display and use the original setup code. Use **Use a link or QR code** for the legacy viewer flow.
+
+The iPad stores its verified host identity and pairing credential in Keychain. If the host revokes access or changes identity, compare the new host ID and approve a new request. Use **Forget paired computer** if you want to clear the saved host manually. Tapping **Disconnect** pauses automatic connection until you manually reconnect, re-enable the preference, or relaunch the app.
 
 ## Build
 

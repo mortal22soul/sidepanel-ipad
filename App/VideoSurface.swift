@@ -4,15 +4,16 @@ import SwiftUI
 struct VideoSurface: UIViewRepresentable {
     let track: RTCVideoTrack
     let send: (TouchPacket) -> Void
+    let onFirstFrame: () -> Void
 
     func makeUIView(context: Context) -> TouchVideoView {
         let view = TouchVideoView()
-        view.update(track: track, send: send)
+        view.update(track: track, send: send, onFirstFrame: onFirstFrame)
         return view
     }
 
     func updateUIView(_ view: TouchVideoView, context: Context) {
-        view.update(track: track, send: send)
+        view.update(track: track, send: send, onFirstFrame: onFirstFrame)
     }
 
     static func dismantleUIView(_ view: TouchVideoView, coordinator: ()) {
@@ -27,6 +28,7 @@ final class TouchVideoView: UIView, RTCVideoViewDelegate {
     private var input = TouchGesture<ObjectIdentifier>()
     private var videoSize = CGSize.zero
     private var contentRect = CGRect.zero
+    private var onFirstFrame: (() -> Void)?
 
     init() {
         super.init(frame: .zero)
@@ -43,11 +45,12 @@ final class TouchVideoView: UIView, RTCVideoViewDelegate {
         fatalError("Use init() to create the video view.")
     }
 
-    func update(track: RTCVideoTrack, send: @escaping (TouchPacket) -> Void) {
+    func update(track: RTCVideoTrack, send: @escaping (TouchPacket) -> Void, onFirstFrame: @escaping () -> Void) {
         self.send = send
         guard self.track !== track else { return }
         self.track?.remove(renderer)
         self.track = track
+        self.onFirstFrame = onFirstFrame
         track.add(renderer)
     }
 
@@ -56,6 +59,7 @@ final class TouchVideoView: UIView, RTCVideoViewDelegate {
         track?.remove(renderer)
         track = nil
         send = nil
+        onFirstFrame = nil
     }
 
     override func layoutSubviews() {
@@ -70,8 +74,12 @@ final class TouchVideoView: UIView, RTCVideoViewDelegate {
 
     nonisolated func videoView(_ videoView: RTCVideoRenderer, didChangeVideoSize size: CGSize) {
         DispatchQueue.main.async { [weak self] in
-            self?.videoSize = size
-            self?.setNeedsLayout()
+            guard let self, self.track != nil, size.width > 0, size.height > 0 else { return }
+            self.videoSize = size
+            self.setNeedsLayout()
+            let notify = self.onFirstFrame
+            self.onFirstFrame = nil
+            notify?()
         }
     }
 

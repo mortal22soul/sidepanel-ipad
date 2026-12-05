@@ -13,6 +13,8 @@ final class PeerSession: NSObject {
 
     private var connection: RTCPeerConnection?
     private var touchChannel: RTCDataChannel?
+    private var signaling: SidepanelSignaling?
+    private var offerID: String?
     var onStateChange: ((RTCPeerConnectionState) -> Void)?
     var onVideo: ((RTCVideoTrack) -> Void)?
 
@@ -28,7 +30,12 @@ final class PeerSession: NSObject {
         connection = peer
 
         let offer = try await signaling.offer()
-        try Task.checkCancellation()
+        if Task.isCancelled {
+            await signaling.release(id: offer.id)
+            throw CancellationError()
+        }
+        self.signaling = signaling
+        offerID = offer.id
         let remote = RTCSessionDescription(type: .offer, sdp: offer.sdp)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             peer.setRemoteDescription(remote) { error in
@@ -78,6 +85,11 @@ final class PeerSession: NSObject {
     }
 
     func close() {
+        if let signaling, let offerID {
+            Task { await signaling.release(id: offerID) }
+        }
+        signaling = nil
+        offerID = nil
         send(TouchPacket(.cancel))
         touchChannel?.close()
         touchChannel = nil

@@ -22,6 +22,17 @@ final class ConnectionTests: XCTestCase {
         XCTAssertNil(DiscoveredHost(address: host.address, fingerprint: "1234", name: "Host"))
     }
 
+    func testHostIdentityAndConfirmationAreStableAcrossInterfaces() throws {
+        let identity = "abcd0123456789ef" + String(repeating: "a", count: 48)
+        let usb = try XCTUnwrap(DiscoveredHost(address: "192.168.240.1", fingerprint: identity, name: "Host", version: 2))
+        let lan = try XCTUnwrap(DiscoveredHost(address: "192.168.1.2", fingerprint: identity, name: "Host", version: 2))
+        XCTAssertEqual(usb.id, lan.id)
+        XCTAssertEqual(usb.confirmation, "ABCD-0123-4567-89EF")
+        XCTAssertTrue(usb.isUSB)
+        XCTAssertFalse(lan.isUSB)
+        XCTAssertEqual(PairedHost(host: usb, credential: "key", lastLANAddress: lan.address).lastLANAddress, lan.address)
+    }
+
     func testAcceptsTheHostsSessionLink() throws {
         let url = "http://192.168.240.1:48080/#" + String(repeating: "a", count: 64)
         let link = try ConnectionLink(" \(url)\n")
