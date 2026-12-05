@@ -27,6 +27,7 @@ final class ViewerModel: ObservableObject {
     private var userPaused = false
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempts = 0
+    private let maximumReconnectAttempts = 6
     private var routeIndex = 0
     private var routes: [DiscoveredHost] = []
     private var manualHosts: [DiscoveredHost] = []
@@ -92,7 +93,7 @@ final class ViewerModel: ObservableObject {
 
     private func tryAutoConnect() {
         guard discoveryTask != nil, autoConnectPreference, !userPaused, !pairingRequired,
-              status == .ready, reconnectTask == nil, reconnectAttempts <= 6, let pairedHost else { return }
+              status == .ready, reconnectTask == nil, reconnectAttempts <= maximumReconnectAttempts, let pairedHost else { return }
         let candidates = routes.filter { $0.fingerprint == pairedHost.fingerprint }
         guard !candidates.isEmpty else { return }
         connectRoute(candidates[routeIndex % candidates.count])
@@ -332,8 +333,9 @@ final class ViewerModel: ObservableObject {
     private func fail(_ error: Error, retry: Bool = false) {
         resetConnection()
         message = ((error as? LocalizedError) ?? ConnectionError.videoUnavailable).localizedDescription
-        guard retry, !userPaused, autoConnectPreference, discoveryTask != nil, reconnectAttempts < 6 else { return }
+        guard retry, !userPaused, autoConnectPreference, discoveryTask != nil else { return }
         reconnectAttempts += 1
+        guard reconnectAttempts <= maximumReconnectAttempts else { return }
         routeIndex += 1
         let delay = min(reconnectAttempts * 2, 10)
         reconnectTask?.cancel()
