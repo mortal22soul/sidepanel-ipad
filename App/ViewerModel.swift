@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WebRTC
 
 @MainActor
@@ -34,10 +35,15 @@ final class ViewerModel: ObservableObject {
     private var selectedRoute: DiscoveredHost?
     private var readyAction: (() -> Void)?
     private var receivedFrame = false
+    private var foregroundAt: ContinuousClock.Instant?
+    private var measurementStart: ContinuousClock.Instant?
+    private var firstFrameMilliseconds: Int64?
+    private var timingScope = "Connection attempt"
     private var pairingRequired = false
 
     func enterForeground() {
         guard discoveryTask == nil else { return }
+        foregroundAt = .now
         reconnectAttempts = 0
         routeIndex = 0
         discovery.start { [weak self] hosts in
@@ -96,7 +102,9 @@ final class ViewerModel: ObservableObject {
               status == .ready, reconnectTask == nil, reconnectAttempts <= maximumReconnectAttempts, let pairedHost else { return }
         let candidates = routes.filter { $0.fingerprint == pairedHost.fingerprint }
         guard !candidates.isEmpty else { return }
-        connectRoute(candidates[routeIndex % candidates.count])
+        let launch = foregroundAt
+        foregroundAt = nil
+        connectRoute(candidates[routeIndex % candidates.count], launch: launch)
     }
 
     func setAutoConnect(_ enabled: Bool) {
@@ -146,9 +154,9 @@ final class ViewerModel: ObservableObject {
         connectRoute(host)
     }
 
-    private func connectRoute(_ host: DiscoveredHost) {
+    private func connectRoute(_ host: DiscoveredHost, launch: ContinuousClock.Instant? = nil) {
         guard let pairedHost, isPaired(host) else { return }
-        connect(PairingClient.signaling(for: host, credential: pairedHost.credential), host: host) { [weak self] in
+        connect(PairingClient.signaling(for: host, credential: pairedHost.credential), host: host, launch: launch) { [weak self] in
             let updated = PairedHost(host: host, credential: pairedHost.credential,
                                      lastLANAddress: pairedHost.lastLANAddress)
             SavedHost.store(updated)
@@ -167,7 +175,7 @@ final class ViewerModel: ObservableObject {
                 if let code {
                     paired = try await PairingClient.pair(with: host, code: code)
                 } else {
-                    paired = try await PairingClient.approve(with: host) { [weak self] in self?.approval = $0 }
+                    paired = try await PairingClient.approve(with: host, deviceName: UIDevice.current.model) { [weak self] in self?.approval = $0 }
                 }
                 guard !Task.isCancelled, let self else { return }
                 guard SavedHost.store(paired) else {
@@ -208,11 +216,15 @@ final class ViewerModel: ObservableObject {
         }
     }
 
-    private func connect(_ signaling: SidepanelSignaling, host: DiscoveredHost?, onReady: @escaping () -> Void) {
+    private func connect(_ signaling: SidepanelSignaling, host: DiscoveredHost?,
+                         launch: ContinuousClock.Instant? = nil, onReady: @escaping () -> Void) {
         resetConnection()
         status = .connecting
         message = nil
 
+        foregroundAt = nil
+        measurementStart = launch ?? .now
+        timingScope = launch == nil ? "Connection attempt" : "App became active"
         selectedRoute = host
         connectionDetails = "Negotiating video…"
         readyAction = onReady
@@ -289,6 +301,8 @@ final class ViewerModel: ObservableObject {
         oldPeer?.close()
         video = nil
         receivedFrame = false
+        measurementStart = nil
+        firstFrameMilliseconds = nil
         readyAction = nil
         approval = nil
         selectedRoute = nil
@@ -306,6 +320,11 @@ final class ViewerModel: ObservableObject {
 
     func firstFrame(for track: RTCVideoTrack) {
         guard video === track, let peer, status == .connecting else { return }
+        if let measurementStart {
+            let parts = measurementStart.duration(to: .now).components
+            firstFrameMilliseconds = parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000
+            self.measurementStart = nil
+        }
         receivedFrame = true
         showVideoIfReady(for: peer)
     }
@@ -328,6 +347,20 @@ final class ViewerModel: ObservableObject {
             connectionDetails = "Browser-link session"
         }
         status = .playing
+    }
+
+    func copyableDiagnostics() async -> String {
+        guard let peer else { return "Sidepanel viewer · idle" }
+        let bundle = Bundle.main
+        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+        var lines = ["Sidepanel Viewer \(version) (\(build))", "iPadOS \(UIDevice.current.systemVersion)",
+                     status == .playing ? "Session: displaying video" : "Session: connecting", connectionDetails]
+        if let firstFrameMilliseconds {
+            lines.append("First decoded frame: \(firstFrameMilliseconds) ms (\(timingScope))")
+        }
+        let video = await peer.videoDiagnostics()
+        return (lines + video).joined(separator: "\n")
     }
 
     private func fail(_ error: Error, retry: Bool = false) {

@@ -71,6 +71,7 @@ enum PairingClient {
         let reference: String
     }
     private struct Claim: Encodable { let id: String }
+    private struct ApprovalRequest: Encodable { let device: String }
     private struct Enrollment: Encodable { let pin: String; let credential: String }
 
     static func probe(address: String, name: String) async -> DiscoveredHost? {
@@ -135,7 +136,7 @@ enum PairingClient {
     }
 
     static func approve(
-        with host: DiscoveredHost, onRequest: @MainActor (Approval) -> Void
+        with host: DiscoveredHost, deviceName: String, onRequest: @MainActor (Approval) -> Void
     ) async throws -> PairedHost {
         let credential = try randomCredential()
         let session = PinnedHost(host).session()
@@ -156,7 +157,8 @@ enum PairingClient {
             }
         }
 
-        let (data, status) = try await post("enrollment")
+        let enrollment = try JSONEncoder().encode(ApprovalRequest(device: deviceName))
+        let (data, status) = try await post("enrollment", body: enrollment)
         if status == 409 || status == 429 { throw Failure.hostBusy }
         guard status == 202, let approval = try? JSONDecoder().decode(Approval.self, from: data),
               approval.code == host.confirmation else { throw Failure.unavailable }

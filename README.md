@@ -13,6 +13,8 @@ The viewer lists each discovered computer once and prefers the default USB addre
 
 The iPad stores its verified host identity and pairing credential in Keychain. If the host revokes access or changes identity, compare the new host ID and approve a new request. Use **Forget paired computer** if you want to clear the saved host manually. Tapping **Disconnect** pauses automatic connection until you manually reconnect, re-enable the preference, or relaunch the app.
 
+To measure a paired launch, start with the Omarchy host already idle, fully close the viewer, and reopen it without tapping any connection controls. Open **Display controls** and select **Copy connection details** once video arrives. The report records the viewer build, iPadOS version, media route, and milliseconds from when the app became active to its first decoded video frame. Manual connects and retries are labeled **Connection attempt**. Record unsuccessful launches too. A failed attempt followed by a successful retry is not a successful first-launch sample.
+
 ## Build
 
 Open [SidepanelViewer.xcodeproj](SidepanelViewer.xcodeproj) in Xcode and use the **SidepanelViewer** scheme. The project targets iPadOS 17 or later and pins the [WebRTC Swift package](https://github.com/stasel/WebRTC/tree/158.0.0) at version 158.0.0.

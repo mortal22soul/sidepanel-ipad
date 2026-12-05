@@ -19,7 +19,7 @@ struct ViewerScreen: View {
                         Menu {
                             Text(viewer.connectionDetails)
                             Button("Copy connection details", systemImage: "doc.on.doc") {
-                                UIPasteboard.general.string = viewer.connectionDetails
+                                Task { UIPasteboard.general.string = await viewer.copyableDiagnostics() }
                             }
                             Button("Disconnect", systemImage: "xmark") { viewer.disconnect() }
                         } label: {

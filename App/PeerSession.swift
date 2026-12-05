@@ -81,6 +81,33 @@ final class PeerSession: NSObject {
         return await signaling.route(id: offerID)
     }
 
+    func videoDiagnostics() async -> [String] {
+        guard let connection else { return [] }
+        return await withCheckedContinuation { continuation in
+            connection.statistics { report in
+                let stats = report.statistics
+                guard let video = stats.values.first(where: {
+                    $0.type == "inbound-rtp" && $0.values["kind"] as? String == "video"
+                }) else {
+                    continuation.resume(returning: [])
+                    return
+                }
+                let values = video.values
+                var details: [String] = []
+                if let width = values["frameWidth"] as? NSNumber, let height = values["frameHeight"] as? NSNumber {
+                    details.append("Video: \(width.intValue) × \(height.intValue)")
+                }
+                if let codecID = values["codecId"] as? String, let codec = stats[codecID]?.values["mimeType"] as? String {
+                    details.append("Codec: \(codec)")
+                }
+                if let fps = values["framesPerSecond"] as? NSNumber {
+                    details.append(String(format: "Decoded fps: %.1f", fps.doubleValue))
+                }
+                continuation.resume(returning: details)
+            }
+        }
+    }
+
     func send(_ packet: TouchPacket) {
         guard let channel = touchChannel, channel.readyState == .open else { return }
         if packet.kind == .move, channel.bufferedAmount > 1024 { return }
