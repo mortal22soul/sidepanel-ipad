@@ -316,7 +316,13 @@ final class ViewerModel: ObservableObject {
         readyAction = nil
         reconnectAttempts = 0
         if let host = selectedRoute {
-            connectionDetails = host.isUSB ? "USB Ethernet · " + host.address : "Local network · " + host.address
+            connectionDetails = "Host · " + host.address
+            Task { [weak self, weak session] in
+                guard let session, let route = await session.selectedRoute(),
+                      let self, self.peer === session, !route.address.isEmpty else { return }
+                let transport = route.transport.isEmpty ? "Media route" : route.transport
+                self.connectionDetails += "\n" + transport + " · " + route.address
+            }
         } else {
             connectionDetails = "Browser-link session"
         }

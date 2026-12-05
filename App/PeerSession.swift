@@ -76,6 +76,11 @@ final class PeerSession: NSObject {
 
     var state: RTCPeerConnectionState? { connection?.connectionState }
 
+    func selectedRoute() async -> SidepanelRoute? {
+        guard let signaling, let offerID else { return nil }
+        return await signaling.route(id: offerID)
+    }
+
     func send(_ packet: TouchPacket) {
         guard let channel = touchChannel, channel.readyState == .open else { return }
         if packet.kind == .move, channel.bufferedAmount > 1024 { return }

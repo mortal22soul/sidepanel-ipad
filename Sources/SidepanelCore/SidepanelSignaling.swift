@@ -47,6 +47,11 @@ enum ConnectionError: LocalizedError {
     }
 }
 
+struct SidepanelRoute: Decodable {
+    let address: String
+    let transport: String
+}
+
 struct SidepanelOffer: Decodable {
     let id: String
     let type: String
@@ -97,6 +102,12 @@ final class SidepanelSignaling {
     func release(id: String) async {
         guard supportsRelease, let body = try? JSONEncoder().encode(Release(id: id)) else { return }
         _ = try? await post("release", body: body)
+    }
+
+    func route(id: String) async -> SidepanelRoute? {
+        guard supportsRelease, let body = try? JSONEncoder().encode(Release(id: id)),
+              let data = try? await post("route", body: body) else { return nil }
+        return try? JSONDecoder().decode(SidepanelRoute.self, from: data)
     }
 
     private struct Release: Encodable { let id: String }
