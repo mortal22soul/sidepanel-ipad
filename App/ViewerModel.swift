@@ -25,6 +25,7 @@ final class ViewerModel: ObservableObject {
     private var discoveryTask: Task<Void, Never>?
     private var advertisedHosts: [DiscoveredHost] = []
     private var probedHosts: [DiscoveredHost] = []
+    private var finishedFirstUSBProbe = false
     private var userPaused = false
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempts = 0
@@ -44,6 +45,7 @@ final class ViewerModel: ObservableObject {
     func enterForeground() {
         guard discoveryTask == nil else { return }
         foregroundAt = .now
+        finishedFirstUSBProbe = false
         reconnectAttempts = 0
         routeIndex = 0
         discovery.start { [weak self] hosts in
@@ -79,16 +81,23 @@ final class ViewerModel: ObservableObject {
         async let usb = PairingClient.probe(address: usbAddress, name: "Sidepanel over USB")
         async let previous = PairingClient.probe(address: saved?.lastLANAddress ?? (saved?.address == usbAddress ? "" : saved?.address ?? ""),
                                                name: saved?.name ?? "Sidepanel")
-        let results = await (usb, previous)
-        let hosts = [results.0, results.1].compactMap { $0 }
+        let wired = await usb
         guard !Task.isCancelled else { return }
-        probedHosts = hosts
+        // Bonjour may report Wi-Fi before the directly attached host responds.
+        // Publish the bounded USB probe first without waiting for the saved LAN address.
+        probedHosts = [wired].compactMap { $0 } + probedHosts.filter { !$0.isUSB }
+        finishedFirstUSBProbe = true
+        refreshHosts()
+
+        let lan = await previous
+        guard !Task.isCancelled else { return }
+        probedHosts = [wired, lan].compactMap { $0 }
         refreshHosts()
     }
 
     private func refreshHosts() {
         var addresses = Set<String>()
-        let candidates = advertisedHosts + probedHosts + manualHosts
+        let candidates = probedHosts + advertisedHosts.filter { !$0.isUSB } + manualHosts
         routes = (candidates.filter(\.isUSB) + candidates.filter { !$0.isUSB }).filter {
             addresses.insert($0.fingerprint + "@" + $0.address).inserted
         }
@@ -98,7 +107,7 @@ final class ViewerModel: ObservableObject {
     }
 
     private func tryAutoConnect() {
-        guard discoveryTask != nil, autoConnectPreference, !userPaused, !pairingRequired,
+        guard discoveryTask != nil, finishedFirstUSBProbe, autoConnectPreference, !userPaused, !pairingRequired,
               status == .ready, reconnectTask == nil, reconnectAttempts <= maximumReconnectAttempts, let pairedHost else { return }
         let candidates = routes.filter { $0.fingerprint == pairedHost.fingerprint }
         guard !candidates.isEmpty else { return }
@@ -240,8 +249,10 @@ final class ViewerModel: ObservableObject {
             self.reconnectGrace?.cancel()
             switch state {
             case .connected:
-                self.connectionDetails = "Waiting for the first frame…"
-                self.showVideoIfReady(for: session)
+                if self.status == .connecting {
+                    self.connectionDetails = "Waiting for the first frame…"
+                    self.showVideoIfReady(for: session)
+                }
             case .disconnected:
                 self.reconnectGrace = Task { [weak self, weak session] in
                     try? await Task.sleep(for: .seconds(5))
