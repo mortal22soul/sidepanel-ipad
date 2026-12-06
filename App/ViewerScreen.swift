@@ -8,19 +8,34 @@ struct ViewerScreen: View {
     @State private var showingScanner = false
     @State private var selectedHost: DiscoveredHost?
     @State private var setupCode = ""
+    @State private var hostAddress = ""
 
     var body: some View {
         Group {
-            if viewer.status == .playing, let track = viewer.video {
-                VideoSurface(track: track, send: viewer.send)
+            if let track = viewer.video {
+                VideoSurface(track: track, send: viewer.send) { viewer.firstFrame(for: track) }
                     .ignoresSafeArea()
                     .overlay(alignment: .topTrailing) {
-                        Button("Disconnect", systemImage: "xmark") { viewer.disconnect() }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.borderedProminent)
-                            .tint(.black.opacity(0.70))
-                            .foregroundStyle(.white)
-                            .padding()
+                        Menu {
+                            Text(viewer.connectionDetails)
+                            Button("Copy connection details", systemImage: "doc.on.doc") {
+                                Task { UIPasteboard.general.string = await viewer.copyableDiagnostics() }
+                            }
+                            Button("Disconnect", systemImage: "xmark") { viewer.disconnect() }
+                        } label: {
+                            Label("Display controls", systemImage: "ellipsis.circle.fill")
+                                .labelStyle(.iconOnly)
+                                .font(.title)
+                                .foregroundStyle(.white)
+                                .padding()
+                        }
+                    }
+                    .overlay {
+                        if viewer.status == .connecting {
+                            ProgressView(viewer.connectionDetails)
+                                .padding()
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        }
                     }
                     .statusBarHidden()
             } else {
@@ -93,12 +108,30 @@ struct ViewerScreen: View {
 
                 if viewer.status == .connecting {
                     HStack(spacing: 14) {
-                        ProgressView("Connecting…")
+                        ProgressView(viewer.connectionDetails)
                         Spacer()
                         Button("Cancel") { viewer.disconnect() }
                     }
+                    if let approval = viewer.approval {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Approve this iPad in Sidepanel on Omarchy only if both values match.")
+                            Text("Host ID: \(approval.code)").monospaced()
+                            Text("Request: \(approval.reference)").monospaced()
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
                 } else {
                     nearbyDisplays
+                    DisclosureGroup("Add a host by IP or name") {
+                        TextField("Host address", text: $hostAddress)
+                            .textFieldStyle(.roundedBorder)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                            .onSubmit { viewer.addHost(hostAddress) }
+                        Button("Find host") { viewer.addHost(hostAddress) }
+                            .disabled(hostAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
                     DisclosureGroup("Use a link or QR code") {
                         legacyConnection
                             .padding(.top, 8)
@@ -121,8 +154,14 @@ struct ViewerScreen: View {
 
     private var nearbyDisplays: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if viewer.availableHosts.isEmpty {
-                Text("Looking for an active Sidepanel display…")
+            if viewer.discoveryFailure == .permissionDenied {
+                Text("Allow Local Network access in Settings to find or connect to Sidepanel.")
+                    .foregroundStyle(.orange)
+            } else if viewer.discoveryFailure == .unavailable, viewer.availableHosts.isEmpty {
+                Text("Automatic discovery is unavailable. Add your host by IP or hostname.")
+                    .foregroundStyle(.secondary)
+            } else if viewer.availableHosts.isEmpty {
+                Text("Looking for Sidepanel hosts. If your host is missing, add its IP or hostname.")
                     .foregroundStyle(.secondary)
             }
             ForEach(viewer.availableHosts) { host in
@@ -135,6 +174,8 @@ struct ViewerScreen: View {
                     Button(viewer.isPaired(host) ? "Connect" : "Pair") {
                         if viewer.isPaired(host) {
                             viewer.connect(to: host)
+                        } else if host.version >= 2 {
+                            viewer.pair(with: host)
                         } else {
                             setupCode = ""
                             selectedHost = host
@@ -146,6 +187,12 @@ struct ViewerScreen: View {
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
             if viewer.pairedHost != nil {
+                Toggle("Connect automatically", isOn: Binding(
+                    get: { viewer.autoConnectPreference }, set: viewer.setAutoConnect))
+                if viewer.autoConnectPreference && viewer.autoConnectPaused {
+                    Text("Automatic connection is paused. Tap Connect to resume.")
+                        .foregroundStyle(.secondary)
+                }
                 Button("Forget paired computer") { viewer.forgetHost() }
                     .font(.callout)
             }

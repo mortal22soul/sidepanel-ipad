@@ -3,6 +3,8 @@ import Foundation
 
 @MainActor
 final class PeerSession: NSObject {
+    enum NegotiationPhase { case awaitingDisplay, negotiatingMedia }
+
     private static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
         return RTCPeerConnectionFactory(
@@ -13,10 +15,12 @@ final class PeerSession: NSObject {
 
     private var connection: RTCPeerConnection?
     private var touchChannel: RTCDataChannel?
+    private var signaling: SidepanelSignaling?
+    private var offerID: String?
     var onStateChange: ((RTCPeerConnectionState) -> Void)?
     var onVideo: ((RTCVideoTrack) -> Void)?
 
-    func start(using signaling: SidepanelSignaling) async throws {
+    func start(using signaling: SidepanelSignaling, onPhase: @MainActor (NegotiationPhase) -> Void) async throws {
         let configuration = RTCConfiguration()
         configuration.sdpSemantics = .unifiedPlan
         configuration.iceServers = []
@@ -27,8 +31,14 @@ final class PeerSession: NSObject {
         }
         connection = peer
 
-        let offer = try await signaling.offer()
-        try Task.checkCancellation()
+        let offer = try await signaling.offer { onPhase(.awaitingDisplay) }
+        if Task.isCancelled {
+            await signaling.release(id: offer.id)
+            throw CancellationError()
+        }
+        self.signaling = signaling
+        offerID = offer.id
+        onPhase(.negotiatingMedia)
         let remote = RTCSessionDescription(type: .offer, sdp: offer.sdp)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             peer.setRemoteDescription(remote) { error in
@@ -69,6 +79,38 @@ final class PeerSession: NSObject {
 
     var state: RTCPeerConnectionState? { connection?.connectionState }
 
+    func selectedRoute() async -> SidepanelRoute? {
+        guard let signaling, let offerID else { return nil }
+        return await signaling.route(id: offerID)
+    }
+
+    func videoDiagnostics() async -> [String] {
+        guard let connection else { return [] }
+        return await withCheckedContinuation { continuation in
+            connection.statistics { report in
+                let stats = report.statistics
+                guard let video = stats.values.first(where: {
+                    $0.type == "inbound-rtp" && $0.values["kind"] as? String == "video"
+                }) else {
+                    continuation.resume(returning: [])
+                    return
+                }
+                let values = video.values
+                var details: [String] = []
+                if let width = values["frameWidth"] as? NSNumber, let height = values["frameHeight"] as? NSNumber {
+                    details.append("Video: \(width.intValue) × \(height.intValue)")
+                }
+                if let codecID = values["codecId"] as? String, let codec = stats[codecID]?.values["mimeType"] as? String {
+                    details.append("Codec: \(codec)")
+                }
+                if let fps = values["framesPerSecond"] as? NSNumber {
+                    details.append(String(format: "Decoded fps: %.1f", fps.doubleValue))
+                }
+                continuation.resume(returning: details)
+            }
+        }
+    }
+
     func send(_ packet: TouchPacket) {
         guard let channel = touchChannel, channel.readyState == .open else { return }
         if packet.kind == .move, channel.bufferedAmount > 1024 { return }
@@ -78,6 +120,11 @@ final class PeerSession: NSObject {
     }
 
     func close() {
+        if let signaling, let offerID {
+            Task { await signaling.release(id: offerID) }
+        }
+        signaling = nil
+        offerID = nil
         send(TouchPacket(.cancel))
         touchChannel?.close()
         touchChannel = nil

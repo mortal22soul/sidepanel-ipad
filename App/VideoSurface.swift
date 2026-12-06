@@ -4,15 +4,16 @@ import SwiftUI
 struct VideoSurface: UIViewRepresentable {
     let track: RTCVideoTrack
     let send: (TouchPacket) -> Void
+    let onFirstFrame: () -> Void
 
     func makeUIView(context: Context) -> TouchVideoView {
         let view = TouchVideoView()
-        view.update(track: track, send: send)
+        view.update(track: track, send: send, onFirstFrame: onFirstFrame)
         return view
     }
 
     func updateUIView(_ view: TouchVideoView, context: Context) {
-        view.update(track: track, send: send)
+        view.update(track: track, send: send, onFirstFrame: onFirstFrame)
     }
 
     static func dismantleUIView(_ view: TouchVideoView, coordinator: ()) {
@@ -27,6 +28,7 @@ final class TouchVideoView: UIView, RTCVideoViewDelegate {
     private var input = TouchGesture<ObjectIdentifier>()
     private var videoSize = CGSize.zero
     private var contentRect = CGRect.zero
+    private var firstFrameObserver: FirstFrameObserver?
 
     init() {
         super.init(frame: .zero)
@@ -43,19 +45,37 @@ final class TouchVideoView: UIView, RTCVideoViewDelegate {
         fatalError("Use init() to create the video view.")
     }
 
-    func update(track: RTCVideoTrack, send: @escaping (TouchPacket) -> Void) {
+    func update(track: RTCVideoTrack, send: @escaping (TouchPacket) -> Void, onFirstFrame: @escaping () -> Void) {
         self.send = send
         guard self.track !== track else { return }
-        self.track?.remove(renderer)
+        removeVideoRenderers()
         self.track = track
+        let observer = FirstFrameObserver { [weak self, weak track] in
+            guard let self, let track, self.track === track else { return }
+            if let observer = self.firstFrameObserver {
+                track.remove(observer)
+                self.firstFrameObserver = nil
+            }
+            onFirstFrame()
+        }
+        firstFrameObserver = observer
         track.add(renderer)
+        track.add(observer)
     }
 
     func detach() {
         emit(input.cancel())
-        track?.remove(renderer)
+        removeVideoRenderers()
         track = nil
         send = nil
+    }
+
+    private func removeVideoRenderers() {
+        track?.remove(renderer)
+        if let firstFrameObserver {
+            track?.remove(firstFrameObserver)
+            self.firstFrameObserver = nil
+        }
     }
 
     override func layoutSubviews() {
@@ -70,8 +90,9 @@ final class TouchVideoView: UIView, RTCVideoViewDelegate {
 
     nonisolated func videoView(_ videoView: RTCVideoRenderer, didChangeVideoSize size: CGSize) {
         DispatchQueue.main.async { [weak self] in
-            self?.videoSize = size
-            self?.setNeedsLayout()
+            guard let self, self.track != nil, size.width > 0, size.height > 0 else { return }
+            self.videoSize = size
+            self.setNeedsLayout()
         }
     }
 
@@ -99,5 +120,29 @@ final class TouchVideoView: UIView, RTCVideoViewDelegate {
 
     private func emit(_ packets: [TouchPacket]) {
         for packet in packets { send?(packet) }
+    }
+}
+
+// The renderer's size callback can precede decoded video.
+private final class FirstFrameObserver: NSObject, RTCVideoRenderer, @unchecked Sendable {
+    private let lock = NSLock()
+    private var received = false
+    private let onFrame: @MainActor () -> Void
+
+    init(onFrame: @escaping @MainActor () -> Void) {
+        self.onFrame = onFrame
+    }
+
+    func setSize(_ size: CGSize) {}
+
+    func renderFrame(_ frame: RTCVideoFrame?) {
+        guard frame != nil else { return }
+        lock.lock()
+        let first = !received
+        received = true
+        lock.unlock()
+        if first {
+            DispatchQueue.main.async { [onFrame] in onFrame() }
+        }
     }
 }

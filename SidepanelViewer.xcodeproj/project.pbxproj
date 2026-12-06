@@ -224,7 +224,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = org.sidepanel.viewer;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;
@@ -303,7 +303,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = org.sidepanel.viewer;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;
