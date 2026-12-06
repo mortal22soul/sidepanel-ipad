@@ -9,6 +9,10 @@ final class HostDiscovery {
     enum Failure: Equatable { case permissionDenied, unavailable }
 
     private var browser: NWBrowser?
+    private var networkMonitor: NWPathMonitor?
+    private var browserFailure: Failure?
+    private var hasLocalPath = true
+    private var failure: Failure? { browserFailure ?? (hasLocalPath ? nil : .unavailable) }
 
     func start(onChange: @escaping @MainActor ([DiscoveredHost]) -> Void,
                onFailure: @escaping @MainActor (Failure?) -> Void) {
@@ -38,17 +42,33 @@ final class HostDiscovery {
                 failure = nil
             }
             Task { @MainActor in
-                guard let browser, self?.browser === browser else { return }
-                onFailure(failure)
+                guard let self, let browser, self.browser === browser else { return }
+                self.browserFailure = failure
+                onFailure(self.failure)
+            }
+        }
+        let monitor = NWPathMonitor(prohibitedInterfaceTypes: [.cellular, .loopback])
+        monitor.pathUpdateHandler = { [weak self, weak monitor] path in
+            let available = path.status == .satisfied
+            Task { @MainActor in
+                guard let self, let monitor, self.networkMonitor === monitor else { return }
+                self.hasLocalPath = available
+                onFailure(self.failure)
             }
         }
         self.browser = browser
+        networkMonitor = monitor
         browser.start(queue: .main)
+        monitor.start(queue: .main)
     }
 
     func stop() {
         browser?.cancel()
         browser = nil
+        networkMonitor?.cancel()
+        networkMonitor = nil
+        browserFailure = nil
+        hasLocalPath = true
     }
 }
 

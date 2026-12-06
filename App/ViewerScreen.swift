@@ -157,7 +157,7 @@ struct ViewerScreen: View {
             if viewer.discoveryFailure == .permissionDenied {
                 Text("Allow Local Network access in Settings to find or connect to Sidepanel.")
                     .foregroundStyle(.orange)
-            } else if viewer.discoveryFailure == .unavailable, viewer.availableHosts.isEmpty {
+            } else if viewer.discoveryFailure == .unavailable, !viewer.availableHosts.contains(where: \.isUSB) {
                 Text("Automatic discovery is unavailable. Add your host by IP or hostname.")
                     .foregroundStyle(.secondary)
             } else if viewer.availableHosts.isEmpty {
