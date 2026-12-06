@@ -47,6 +47,27 @@ final class ConnectionTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(SidepanelRoute.self, from: oldRoute).lanAddresses)
     }
 
+    func testExhaustedReconnectsRestartWhenPairedRouteReturns() throws {
+        let identity = String(repeating: "a", count: 64)
+        let wired = try XCTUnwrap(DiscoveredHost(address: DiscoveredHost.usbAddress, fingerprint: identity, name: "Host"))
+        let lan = try XCTUnwrap(DiscoveredHost(address: "192.168.1.2", fingerprint: identity, name: "Host"))
+        let other = try XCTUnwrap(DiscoveredHost(address: wired.address, fingerprint: String(repeating: "b", count: 64),
+                                                  name: "Other host"))
+        var retries = ReconnectAttempts()
+        let delays = (1...6).compactMap { _ in retries.recordFailure() }
+        XCTAssertEqual(delays, [2, 4, 6, 8, 10, 10])
+        XCTAssertNil(retries.recordFailure())
+        XCTAssertFalse(retries.canRetry)
+
+        retries.routesChanged(from: [lan], to: [lan, other], pairedFingerprint: identity)
+        XCTAssertFalse(retries.canRetry)
+
+        retries.routesChanged(from: [lan, other], to: [lan, wired], pairedFingerprint: identity)
+        XCTAssertTrue(retries.canRetry)
+        XCTAssertEqual(retries.routeIndex, 0)
+        XCTAssertEqual(retries.recordFailure(), 2)
+    }
+
     func testAcceptsTheHostsSessionLink() throws {
         let url = "http://192.168.240.1:48080/#" + String(repeating: "a", count: 64)
         let link = try ConnectionLink(" \(url)\n")

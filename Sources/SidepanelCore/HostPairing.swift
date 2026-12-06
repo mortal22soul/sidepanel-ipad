@@ -65,3 +65,29 @@ struct PairedHost: Codable, Sendable {
         }.prefix(4))
     }
 }
+
+struct ReconnectAttempts {
+    private static let limit = 6
+    private var failures = 0
+
+    var canRetry: Bool { failures <= Self.limit }
+    var routeIndex: Int { min(failures, Self.limit) }
+
+    mutating func recordFailure() -> Int? {
+        failures += 1
+        return canRetry ? min(failures * 2, 10) : nil
+    }
+
+    mutating func reset() {
+        failures = 0
+    }
+
+    mutating func routesChanged(from previous: [DiscoveredHost], to current: [DiscoveredHost],
+                                pairedFingerprint: String?) {
+        guard !canRetry, let pairedFingerprint else { return }
+        let seen = Set(previous.filter { $0.fingerprint == pairedFingerprint }.map(\.address))
+        if current.contains(where: { $0.fingerprint == pairedFingerprint && !seen.contains($0.address) }) {
+            reset()
+        }
+    }
+}

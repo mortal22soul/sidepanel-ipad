@@ -33,9 +33,7 @@ final class ViewerModel: ObservableObject {
     private var finishedFirstUSBProbe = false
     private var userPaused = false
     private var reconnectTask: Task<Void, Never>?
-    private var reconnectAttempts = 0
-    private let maximumReconnectAttempts = 6
-    private var routeIndex = 0
+    private var reconnectAttempts = ReconnectAttempts()
     private var routes: [DiscoveredHost] = []
     private var manualHosts: [DiscoveredHost] = []
     private var selectedRoute: DiscoveredHost?
@@ -54,11 +52,14 @@ final class ViewerModel: ObservableObject {
         guard discoveryTask == nil else { return }
         foregroundAt = .now
         finishedFirstUSBProbe = false
-        reconnectAttempts = 0
-        routeIndex = 0
+        reconnectAttempts.reset()
         discovery.start { [weak self] hosts in
-            self?.advertisedHosts = hosts
-            self?.refreshHosts()
+            guard let self else { return }
+            let lan = hosts.filter { !$0.isUSB }
+            self.reconnectAttempts.routesChanged(from: self.advertisedHosts, to: lan,
+                                                 pairedFingerprint: self.pairedHost?.fingerprint)
+            self.advertisedHosts = lan
+            self.refreshHosts()
         } onFailure: { [weak self] failure in
             self?.discoveryFailure = failure
         }
@@ -93,19 +94,24 @@ final class ViewerModel: ObservableObject {
         guard !Task.isCancelled else { return }
         // Bonjour may report Wi-Fi before the directly attached host responds.
         // Publish the bounded USB probe first without waiting for the saved LAN address.
-        probedHosts = [wired].compactMap { $0 } + probedHosts.filter { !$0.isUSB }
         finishedFirstUSBProbe = true
-        refreshHosts()
+        updateProbedHosts([wired].compactMap { $0 } + probedHosts.filter { !$0.isUSB })
 
         let lan = await previous
         guard !Task.isCancelled else { return }
-        probedHosts = [wired].compactMap { $0 } + lan
+        updateProbedHosts([wired].compactMap { $0 } + lan)
+    }
+
+    private func updateProbedHosts(_ hosts: [DiscoveredHost]) {
+        // A returning cable or LAN address starts a new retry budget after an outage.
+        reconnectAttempts.routesChanged(from: probedHosts, to: hosts, pairedFingerprint: pairedHost?.fingerprint)
+        probedHosts = hosts
         refreshHosts()
     }
 
     private func refreshHosts() {
         var addresses = Set<String>()
-        let candidates = probedHosts + advertisedHosts.filter { !$0.isUSB } + manualHosts
+        let candidates = probedHosts + advertisedHosts + manualHosts
         routes = (candidates.filter(\.isUSB) + candidates.filter { !$0.isUSB }).filter {
             addresses.insert($0.fingerprint + "@" + $0.address).inserted
         }
@@ -116,12 +122,12 @@ final class ViewerModel: ObservableObject {
 
     private func tryAutoConnect() {
         guard discoveryTask != nil, finishedFirstUSBProbe, allowsAutomaticConnection, !pairingRequired,
-              status == .ready, reconnectTask == nil, reconnectAttempts <= maximumReconnectAttempts, let pairedHost else { return }
+              status == .ready, reconnectTask == nil, reconnectAttempts.canRetry, let pairedHost else { return }
         let candidates = routes.filter { $0.fingerprint == pairedHost.fingerprint }
         guard !candidates.isEmpty else { return }
         let launch = foregroundAt
         foregroundAt = nil
-        connectRoute(candidates[routeIndex % candidates.count], launch: launch)
+        connectRoute(candidates[reconnectAttempts.routeIndex % candidates.count], launch: launch)
     }
 
     func setAutoConnect(_ enabled: Bool) {
@@ -130,7 +136,7 @@ final class ViewerModel: ObservableObject {
         if enabled {
             autoConnectPaused = false
             userPaused = false
-            reconnectAttempts = 0
+            reconnectAttempts.reset()
             tryAutoConnect()
         }
     }
@@ -166,8 +172,7 @@ final class ViewerModel: ObservableObject {
     func connect(to host: DiscoveredHost) {
         autoConnectPaused = false
         userPaused = false
-        reconnectAttempts = 0
-        routeIndex = 0
+        reconnectAttempts.reset()
         reconnectTask?.cancel()
         reconnectTask = nil
         connectRoute(host)
@@ -369,7 +374,7 @@ final class ViewerModel: ObservableObject {
         deadline?.cancel()
         readyAction?()
         readyAction = nil
-        reconnectAttempts = 0
+        reconnectAttempts.reset()
         if let host = selectedRoute {
             connectionDetails = "Host · " + host.address
             Task { [weak self, weak session] in
@@ -407,11 +412,8 @@ final class ViewerModel: ObservableObject {
     private func fail(_ error: Error, retry: Bool = false) {
         resetConnection()
         message = ((error as? LocalizedError) ?? ConnectionError.videoUnavailable).localizedDescription
-        guard retry, allowsAutomaticConnection, discoveryTask != nil else { return }
-        reconnectAttempts += 1
-        guard reconnectAttempts <= maximumReconnectAttempts else { return }
-        routeIndex += 1
-        let delay = min(reconnectAttempts * 2, 10)
+        guard retry, allowsAutomaticConnection, discoveryTask != nil,
+              let delay = reconnectAttempts.recordFailure() else { return }
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
