@@ -22,6 +22,52 @@ final class ConnectionTests: XCTestCase {
         XCTAssertNil(DiscoveredHost(address: host.address, fingerprint: "1234", name: "Host"))
     }
 
+    func testHostIdentityAndConfirmationAreStableAcrossInterfaces() throws {
+        let identity = "abcd0123456789ef" + String(repeating: "a", count: 48)
+        let usb = try XCTUnwrap(DiscoveredHost(address: "192.168.240.1", fingerprint: identity, name: "Host", version: 2))
+        let lan = try XCTUnwrap(DiscoveredHost(address: "192.168.1.2", fingerprint: identity, name: "Host", version: 2))
+        XCTAssertEqual(usb.id, lan.id)
+        XCTAssertEqual(usb.confirmation, "ABCD-0123-4567-89EF")
+        XCTAssertTrue(usb.isUSB)
+        XCTAssertFalse(lan.isUSB)
+        XCTAssertEqual(PairedHost(host: usb, credential: "key", lastLANAddress: lan.address).lastLANAddress, lan.address)
+    }
+
+    func testUSBPairingKeepsLocalLANAddressesForReconnect() throws {
+        let fingerprint = String(repeating: "a", count: 64)
+        let usb = try XCTUnwrap(DiscoveredHost(address: DiscoveredHost.usbAddress, fingerprint: fingerprint, name: "Host"))
+        let paired = PairedHost(host: usb, credential: "key", lastLANAddress: "192.168.1.2",
+                                advertisedLANAddresses: ["10.0.0.4", usb.address, "8.8.8.8", "192.168.1.2"])
+        let restored = try JSONDecoder().decode(PairedHost.self, from: JSONEncoder().encode(paired))
+        XCTAssertEqual(restored.lanAddresses, ["192.168.1.2", "10.0.0.4"])
+
+        let original = Data(#"{"address":"192.168.1.2","fingerprint":"abc","name":"Host","credential":"old"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(PairedHost.self, from: original).lanAddresses, ["192.168.1.2"])
+        let oldRoute = Data(#"{"address":"192.168.240.1","transport":"USB Ethernet"}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(SidepanelRoute.self, from: oldRoute).lanAddresses)
+    }
+
+    func testExhaustedReconnectsRestartWhenPairedRouteReturns() throws {
+        let identity = String(repeating: "a", count: 64)
+        let wired = try XCTUnwrap(DiscoveredHost(address: DiscoveredHost.usbAddress, fingerprint: identity, name: "Host"))
+        let lan = try XCTUnwrap(DiscoveredHost(address: "192.168.1.2", fingerprint: identity, name: "Host"))
+        let other = try XCTUnwrap(DiscoveredHost(address: wired.address, fingerprint: String(repeating: "b", count: 64),
+                                                  name: "Other host"))
+        var retries = ReconnectAttempts()
+        let delays = (1...6).compactMap { _ in retries.recordFailure() }
+        XCTAssertEqual(delays, [2, 4, 6, 8, 10, 10])
+        XCTAssertNil(retries.recordFailure())
+        XCTAssertFalse(retries.canRetry)
+
+        retries.routesChanged(from: [lan], to: [lan, other], pairedFingerprint: identity)
+        XCTAssertFalse(retries.canRetry)
+
+        retries.routesChanged(from: [lan, other], to: [lan, wired], pairedFingerprint: identity)
+        XCTAssertTrue(retries.canRetry)
+        XCTAssertEqual(retries.routeIndex, 0)
+        XCTAssertEqual(retries.recordFailure(), 2)
+    }
+
     func testAcceptsTheHostsSessionLink() throws {
         let url = "http://192.168.240.1:48080/#" + String(repeating: "a", count: 64)
         let link = try ConnectionLink(" \(url)\n")
@@ -53,6 +99,23 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(offer.type, "offer")
         XCTAssertEqual(offer.sdp, "v=0")
         try await client.answer(id: offer.id, sdp: "v=0")
+    }
+
+    func testOfferReportsWhenTheHostIsCreatingTheDisplay() async throws {
+        let client = try makeClient(token: "c")
+        let awaitingDisplay = expectation(description: "Host is creating the display")
+        let offer = Task {
+            try await client.offer {
+                awaitingDisplay.fulfill()
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        do {
+            _ = try await offer.value
+            XCTFail("The attempt should be cancelled while the display is starting.")
+        } catch is CancellationError {
+            await fulfillment(of: [awaitingDisplay], timeout: 1)
+        }
     }
 
     func testExpiredLinkReturnsARecoverableError() async throws {
@@ -91,6 +154,9 @@ private final class HostProtocol: URLProtocol {
             response = (200, Data(#"{"id":"test-peer","type":"offer","sdp":"v=0"}"#.utf8))
         case (true, "/answer"):
             response = (204, Data())
+        case (false, "/offer") where request.value(forHTTPHeaderField: "Authorization") ==
+            "Bearer " + String(repeating: "c", count: 64):
+            response = (425, Data())
         default:
             response = (401, Data())
         }

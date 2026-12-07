@@ -10,6 +10,9 @@ enum ConnectionError: LocalizedError {
     case networkUnavailable
     case invalidOffer
     case rejected(Int)
+    case hostStarting
+    case hostStartsDisabled
+    case hostFailure(String)
     case videoUnavailable
     case timedOut
     case peerDisconnected
@@ -26,6 +29,12 @@ enum ConnectionError: LocalizedError {
             "Sidepanel is unreachable. Check the USB or Wi-Fi connection and start the display on Omarchy."
         case .invalidOffer:
             "The host returned an invalid WebRTC offer."
+        case .hostStarting:
+            "Waiting for Omarchy to create the display."
+        case .hostStartsDisabled:
+            "Automatic starts are paused. Allow them in the Sidepanel tray or start the display manually."
+        case .hostFailure(let message):
+            message
         case .rejected(let status):
             "The host rejected the connection (HTTP \(status)). Try again from Sidepanel."
         case .videoUnavailable:
@@ -38,6 +47,12 @@ enum ConnectionError: LocalizedError {
     }
 }
 
+struct SidepanelRoute: Decodable {
+    let address: String
+    let transport: String
+    let lanAddresses: [String]?
+}
+
 struct SidepanelOffer: Decodable {
     let id: String
     let type: String
@@ -48,12 +63,14 @@ final class SidepanelSignaling {
     private let baseURL: URL
     private let token: String
     private let session: URLSession
+    private let supportsRelease: Bool
 
     convenience init(link: ConnectionLink, session: URLSession? = nil) {
         self.init(baseURL: link.endpoint(""), token: link.token, session: session ?? NoRedirects().session())
     }
 
-    init(baseURL: URL, token: String, session: URLSession) {
+    init(baseURL: URL, token: String, session: URLSession, supportsRelease: Bool = false) {
+        self.supportsRelease = supportsRelease
         self.baseURL = baseURL
         self.token = token
         self.session = session
@@ -61,8 +78,19 @@ final class SidepanelSignaling {
 
     deinit { session.finishTasksAndInvalidate() }
 
-    func offer() async throws -> SidepanelOffer {
-        let data = try await post("offer")
+    func offer(onHostStarting: @MainActor () -> Void = {}) async throws -> SidepanelOffer {
+        let deadline = ContinuousClock.now + .seconds(12)
+        var data: Data
+        while true {
+            do {
+                data = try await post("offer")
+                break
+            } catch ConnectionError.hostStarting where ContinuousClock.now < deadline {
+                try Task.checkCancellation()
+                await onHostStarting()
+                try await Task.sleep(for: .milliseconds(350))
+            }
+        }
         guard let offer = try? JSONDecoder().decode(SidepanelOffer.self, from: data),
               !offer.id.isEmpty, offer.type == "offer", !offer.sdp.isEmpty else {
             throw ConnectionError.invalidOffer
@@ -73,6 +101,19 @@ final class SidepanelSignaling {
     func answer(id: String, sdp: String) async throws {
         _ = try await post("answer", body: JSONEncoder().encode(Answer(id: id, sdp: sdp)))
     }
+
+    func release(id: String) async {
+        guard supportsRelease, let body = try? JSONEncoder().encode(Release(id: id)) else { return }
+        _ = try? await post("release", body: body)
+    }
+
+    func route(id: String) async -> SidepanelRoute? {
+        guard supportsRelease, let body = try? JSONEncoder().encode(Release(id: id)),
+              let data = try? await post("route", body: body) else { return nil }
+        return try? JSONDecoder().decode(SidepanelRoute.self, from: data)
+    }
+
+    private struct Release: Encodable { let id: String }
 
     private struct Answer: Encodable {
         let id: String
@@ -100,7 +141,12 @@ final class SidepanelSignaling {
         switch response.statusCode {
         case 200...299: return data
         case 401: throw ConnectionError.expiredLink
+        case 403: throw ConnectionError.hostStartsDisabled
         case 409: throw ConnectionError.replacedRequest
+        case 425: throw ConnectionError.hostStarting
+        case 503:
+            let message = String(decoding: data.prefix(320), as: UTF8.self)
+            throw ConnectionError.hostFailure(message.isEmpty ? "The host is unavailable." : message)
         default: throw ConnectionError.rejected(response.statusCode)
         }
     }
